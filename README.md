@@ -53,7 +53,7 @@ rl-function-approximation-benchmark/
 │       ├── experiment.py           # RunLogger, ExperimentConfig, ExperimentResult, persistence
 │       ├── plotting.py             # Learning curves, comparisons, heatmap, bar charts
 │       └── save_load.py            # Save/load agent weights (.npz linear/tile, .pt Double DQN)
-├── tests/                          # Test suite (218 tests)
+├── tests/                          # Test suite (224 tests)
 │   ├── run_tests.py                # Standalone runner for all test files (no pytest dependency)
 │   ├── test_env.py                 # 75 environment tests
 │   ├── test_representations.py     # 41 representation tests
@@ -61,7 +61,8 @@ rl-function-approximation-benchmark/
 │   ├── test_experiment.py          # 25 experiment infrastructure tests
 │   ├── test_linear_sarsa.py        # 25 linear FA SARSA + training loop tests
 │   ├── test_tile_sarsa.py          # 21 tile coding SARSA tests
-│   └── test_double_dqn.py          # 20 Double DQN tests (requires PyTorch)
+│   ├── test_double_dqn.py          # 20 Double DQN tests (requires PyTorch)
+│   └── test_run_experiments.py     # 6 interruption/resume tests for the experiment runner
 ├── scripts/                        # Entry points (run from anywhere; paths resolve to the repo root)
 │   ├── run_experiments.py          # Main experiment runner (3 algos × 4 reps × 5 seeds, parallel with --jobs)
 │   ├── evaluate.py                 # Evaluate baselines + saved weights under the training env (1,200-step limit)
@@ -667,7 +668,7 @@ pip install -r requirements.txt
 ### Quick Start
 
 ```bash
-# Run all 218 tests
+# Run all 224 tests
 pytest tests/ -q
 
 # Or without pytest: the standalone runner covers every test file,
@@ -706,22 +707,37 @@ print(f'Final avg score: {sum(logger.scores[-500:])/500:.2f}')
 
 ### Running the Experiments
 
+Set up the environment once (any Python 3.10+; CI uses 3.13):
+
 ```bash
-# Full matrix: 3 algorithms × 4 representations × 5 seeds, 20,000 episodes each.
-# --parallel runs every (configuration, seed) pair as its own task, one worker
-# per CPU core (or set the count with --jobs N). Each worker is limited to one
-# BLAS/PyTorch thread.
-python scripts/run_experiments.py --parallel
-
-# One configuration, or a short smoke test
-python scripts/run_experiments.py --algo dqn --rep compact --jobs 5
-python scripts/run_experiments.py --quick --parallel        # 2,000 episodes, 2 seeds
-
-# Resume after an interruption: configurations with a results file are skipped
-python scripts/run_experiments.py --parallel --resume
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
-Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`. Each configuration writes `results/<algorithm>__<rep>.json.gz` (e.g. `double_dqn__compact.json.gz`) once all its seeds finish, plus one weight file per seed in `weights/`. Progress lines go to stdout; to keep a log, redirect it, e.g. `> results/run.log 2>&1` (logs in `results/` are gitignored). While a run is going, `python scripts/progress.py --watch` shows a live progress bar built from that log. The full run is CPU-bound and long (several hours on a 10-core laptop). On macOS, `caffeinate -i python scripts/run_experiments.py --parallel` stops the machine from sleeping. A GPU does not help: the network is small, and each update waits on one step of the Python environment.
+Recommended way to run the full matrix (3 algorithms × 4 representations × 5 seeds, 20,000 episodes each):
+
+```bash
+.venv/bin/python scripts/run_experiments.py --parallel --resume --detach
+python3 scripts/progress.py --watch        # live progress bar; Ctrl-C only stops the viewer
+```
+
+- **`--detach`** starts the run in the background in its own process session, so closing the terminal (or the tool that launched it) does not stop it. On macOS it also keeps the machine from idle-sleeping (`caffeinate -i`). Output goes to `results/run.log`, and an older log is renamed `run.<timestamp>.log`. The launcher prints the run's PID and the command that stops it (`kill -- -<pid>`).
+- **`--parallel`** runs every (configuration, seed) pair as its own task, with one worker per CPU core; `--jobs N` sets the count instead. Each worker is limited to one BLAS/PyTorch thread.
+- **Interruptions:**
+  - Every seed is saved the moment it finishes: its weights first, then `results/seeds/<algo>__<rep>_seed<N>.json.gz`, both written atomically.
+  - Each configuration's combined `results/<algorithm>__<rep>.json.gz` (e.g. `double_dqn__compact.json.gz`) is written once all its seeds are in.
+  - **`--resume`** skips finished configurations, reuses finished seeds whose configuration matches, and retrains only what is missing. An interruption (crash, reboot, kill) therefore loses at most the seeds that were mid-training.
+  - It is safe to pass `--resume` on a fresh start.
+- **Progress viewer:** it reports a run as **STOPPED** if no `run_experiments.py` process is alive and the run did not finish, and warns if a live run's log goes silent for 30 minutes.
+- **No GPU needed:** the run is CPU-bound and takes a few hours on a 10-core laptop. The network is small, and each update waits on one step of the Python environment.
+
+Other invocations:
+
+```bash
+.venv/bin/python scripts/run_experiments.py --algo dqn --rep compact --jobs 5   # one configuration, foreground
+.venv/bin/python scripts/run_experiments.py --quick --parallel                  # 2,000 episodes, 2 seeds
+```
+
+Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`.
 
 After a run:
 
@@ -747,7 +763,7 @@ pdflatex main && bibtex main && pdflatex main && pdflatex main   # → paper/mai
 
 ## Testing
 
-The project has **218 tests** organized across 7 test files:
+The project has **224 tests** organized across 8 test files:
 
 | Test File | Count | Covers |
 |---|---|---|
@@ -758,6 +774,7 @@ The project has **218 tests** organized across 7 test files:
 | `test_linear_sarsa.py` | 25 | Agent mechanics (Q-values, action selection, weight updates, terminal vs non-terminal), training loop (epsilon decay, logging, all representations, truncation bootstraps but death does not), learning sanity (score improvement, danger weight analysis) |
 | `test_tile_sarsa.py` | 21 | Tile coder (active tiles, uniqueness, hashing, nearby/distant state sharing), normalization, agent mechanics, sparsity, all representations, learning sanity |
 | `test_double_dqn.py` | 20 | QNetwork architecture (including the documented parameter counts), agent mechanics, gradient updates, target network init/sync, training with all representations, NaN safety, learning sanity. Requires PyTorch |
+| `test_run_experiments.py` | 6 | Runner interruption handling: per-seed saving, `--resume` retrains only missing seeds, ignores seeds from a different config or without weights, skips finished configs, no leftover temp files |
 
 All tests run under both **pytest** (`pytest tests/ -v`) and the **standalone runner** (`python tests/run_tests.py`), which discovers every `tests/test_*.py` file and needs no external testing framework. The other test files can also be run on their own (`python tests/test_<name>.py`); `test_env.py` needs pytest or the runner.
 

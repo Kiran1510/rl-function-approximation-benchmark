@@ -17,17 +17,31 @@ Usage (from anywhere; outputs go to <repo>/results and <repo>/weights):
     python scripts/run_experiments.py --quick                  # 2k eps, 2 seeds
     python scripts/run_experiments.py --algo dqn --rep compact # single config
     python scripts/run_experiments.py --resume                 # skip configs with saved results
+    python scripts/run_experiments.py --parallel --resume --detach
+        # recommended for long runs: starts in the background in its own process
+        # session (survives closing the terminal), keeps macOS awake, and logs to
+        # results/run.log; watch it with scripts/progress.py --watch
 
 With --jobs/--parallel, every (configuration, seed) pair is an independent
 task in one shared process pool, so several configurations run at once and
 all cores stay busy. Each worker is limited to one BLAS/PyTorch thread so the
-workers don't compete for cores. A configuration's results file is written as
-soon as all of its seeds have finished, so --resume can pick up after an
-interruption.
+workers don't compete for cores.
+
+Interruptions: every seed is saved the moment it finishes (its weights, then
+results/seeds/<algo>__<rep>_seed<N>.json.gz, both written atomically), and a
+configuration's combined results file is written once all its seeds are in.
+With --resume, finished configurations are skipped and finished seeds of
+unfinished configurations are reused, so an interruption only loses the seeds
+that were mid-training. Seed files are reused only if their configuration
+matches the current one.
 """
 
 import argparse
+import gzip
+import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -189,6 +203,45 @@ def result_path(algo: str, rep: str, results_dir: str = RESULTS_DIR) -> str:
     return os.path.join(results_dir, f"{run_name(algo, rep)}.json.gz")
 
 
+def seed_result_path(algo: str, rep: str, seed: int, results_dir: str = RESULTS_DIR) -> str:
+    return os.path.join(results_dir, "seeds", f"{weight_name(algo, rep, seed)}.json.gz")
+
+
+def _weights_exist(algo: str, rep: str, seed: int, weights_dir: str) -> bool:
+    ext = ".pt" if algo == "dqn" else ".npz"
+    return os.path.exists(os.path.join(weights_dir, weight_name(algo, rep, seed) + ext))
+
+
+def _save_seed(algo: str, rep: str, seed: int, config: ExperimentConfig,
+               logger: RunLogger, results_dir: str) -> None:
+    """Write one finished seed atomically (temp file + rename), so a kill
+    mid-write never leaves a truncated file that --resume would trust."""
+    path = seed_result_path(algo, rep, seed, results_dir)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp{os.getpid()}"
+    with gzip.open(tmp, "wt", encoding="utf-8") as f:
+        json.dump({"config": config.to_dict(), "seed": seed, "run": logger.to_dict()},
+                  f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def _load_seed(algo: str, rep: str, seed: int, config: ExperimentConfig,
+               results_dir: str, weights_dir: str):
+    """Return the saved RunLogger for a finished seed, or None if it must be (re)trained."""
+    path = seed_result_path(algo, rep, seed, results_dir)
+    if not (os.path.exists(path) and _weights_exist(algo, rep, seed, weights_dir)):
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    # JSON turns tuples into lists; compare both sides through a JSON round trip
+    if json.loads(json.dumps(config.to_dict())) != data.get("config"):
+        return None
+    return RunLogger.from_dict(data["run"])
+
+
 # Rough relative cost per seed, used only to start the slowest tasks first
 def _task_cost(algo: str, rep: str) -> int:
     if algo == "dqn":
@@ -210,8 +263,9 @@ def _limit_threads() -> None:
 
 
 def _train_one(algo: str, rep_name: str, config: ExperimentConfig, seed: int,
-               progress_every: int = 0, weights_dir: str = WEIGHTS_DIR) -> RunLogger:
-    """Train one seed, save its weights and return its logger."""
+               progress_every: int = 0, weights_dir: str = WEIGHTS_DIR,
+               results_dir: str = RESULTS_DIR) -> RunLogger:
+    """Train one seed, save its weights and per-seed results, and return its logger."""
     env = make_env(seed + 1000)   # env seed offset so env seed != agent seed
     agent = make_agent(algo, REPRESENTATIONS[rep_name](), config, seed, env)
 
@@ -227,18 +281,20 @@ def _train_one(algo: str, rep_name: str, config: ExperimentConfig, seed: int,
 
     logger = train_sarsa(agent, env, config, print_every=0, callback=_progress)
 
+    # Weights first, then the seed file: a seed file therefore implies complete weights
     os.makedirs(weights_dir, exist_ok=True)
     save_agent(agent, weight_name(algo, rep_name, seed), weights_dir)
+    _save_seed(algo, rep_name, seed, config, logger, results_dir)
     return logger
 
 
 def _seed_worker(args: tuple) -> tuple:
     """Train one seed in a subprocess. Returns (algo, rep, seed, logger_dict, seconds)."""
-    algo, rep_name, config_dict, seed, progress_every, weights_dir = args
+    algo, rep_name, config_dict, seed, progress_every, weights_dir, results_dir = args
     _limit_threads()
     config = ExperimentConfig.from_dict(config_dict)
     start = time.time()
-    logger = _train_one(algo, rep_name, config, seed, progress_every, weights_dir)
+    logger = _train_one(algo, rep_name, config, seed, progress_every, weights_dir, results_dir)
     return algo, rep_name, seed, logger.to_dict(), time.time() - start
 
 
@@ -259,19 +315,34 @@ def _finish_config(algo: str, rep: str, config: ExperimentConfig,
     return result
 
 
+def _reuse_finished_seeds(algo: str, rep: str, config: ExperimentConfig, n_seeds: int,
+                          results_dir: str, weights_dir: str) -> dict[int, RunLogger]:
+    loggers = {}
+    for seed in range(n_seeds):
+        logger = _load_seed(algo, rep, seed, config, results_dir, weights_dir)
+        if logger is not None:
+            loggers[seed] = logger
+    if loggers:
+        print(f"  RESUMING {run_name(algo, rep)}: reusing finished seeds {sorted(loggers)}",
+              flush=True)
+    return loggers
+
+
 def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int,
-                   results_dir: str, weights_dir: str) -> dict:
+                   results_dir: str, weights_dir: str, resume: bool = False) -> dict:
     results = {}
-    seeds = list(range(n_seeds))
     for i, (algo, rep) in enumerate(configs, 1):
         config = make_config(algo, rep, n_episodes, n_seeds)
         print(f"\n[{i}/{len(configs)}] {run_name(algo, rep)}", flush=True)
-        loggers = {}
-        for seed in seeds:
+        loggers = (_reuse_finished_seeds(algo, rep, config, n_seeds, results_dir, weights_dir)
+                   if resume else {})
+        for seed in range(n_seeds):
+            if seed in loggers:
+                continue
             start = time.time()
             loggers[seed] = _train_one(algo, rep, config, seed,
                                        progress_every=max(n_episodes // 10, 100),
-                                       weights_dir=weights_dir)
+                                       weights_dir=weights_dir, results_dir=results_dir)
             s = loggers[seed].summary()
             print(f"  seed={seed} done in {time.time() - start:.0f}s | "
                   f"final(last 100)={s['mean_score_final']:.2f} | max={s['max_score']}", flush=True)
@@ -280,7 +351,7 @@ def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int,
 
 
 def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int,
-                 results_dir: str, weights_dir: str) -> dict:
+                 results_dir: str, weights_dir: str, resume: bool = False) -> dict:
     # Inherited by the spawned workers: keep NumPy/BLAS single-threaded too
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS"):
@@ -288,18 +359,32 @@ def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int,
 
     configs_by_key = {c: make_config(c[0], c[1], n_episodes, n_seeds) for c in configs}
     progress_every = max(n_episodes // 10, 100)
+
+    results, failures = {}, []
+    pending = {}
+    for (algo, rep) in configs:
+        pending[(algo, rep)] = (
+            _reuse_finished_seeds(algo, rep, configs_by_key[(algo, rep)], n_seeds,
+                                  results_dir, weights_dir)
+            if resume else {}
+        )
+        if len(pending[(algo, rep)]) == n_seeds:   # every seed already finished
+            results[(algo, rep)] = _finish_config(
+                algo, rep, configs_by_key[(algo, rep)], pending.pop((algo, rep)), results_dir,
+            )
+
     tasks = [
-        (algo, rep, configs_by_key[(algo, rep)].to_dict(), seed, progress_every, weights_dir)
-        for (algo, rep) in configs
+        (algo, rep, configs_by_key[(algo, rep)].to_dict(), seed, progress_every,
+         weights_dir, results_dir)
+        for (algo, rep) in pending
         for seed in range(n_seeds)
+        if seed not in pending[(algo, rep)]
     ]
     tasks.sort(key=lambda t: -_task_cost(t[0], t[1]))   # slowest first
 
-    print(f"\n  {len(tasks)} tasks ({len(configs)} configs × {n_seeds} seeds) "
+    print(f"\n  {len(tasks)} tasks ({len(pending)} configs × up to {n_seeds} seeds) "
           f"on {jobs} worker processes", flush=True)
 
-    pending = {c: {} for c in configs}
-    results, failures = {}, []
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         futures = {pool.submit(_seed_worker, t): t for t in tasks}
         for n_done, future in enumerate(as_completed(futures), 1):
@@ -326,8 +411,8 @@ def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int,
         print(f"  FAILED: {name}: {err}")
     for (algo, rep), done in pending.items():
         if done:
-            print(f"  INCOMPLETE (not saved): {run_name(algo, rep)} — "
-                  f"{len(done)}/{n_seeds} seeds finished")
+            print(f"  INCOMPLETE: {run_name(algo, rep)} — {len(done)}/{n_seeds} seeds "
+                  f"finished (saved per seed; rerun with --resume to finish)")
     return results
 
 
@@ -371,10 +456,10 @@ def run_all(
 
     if jobs > 1:
         all_results.update(run_parallel(configs, n_episodes, n_seeds, jobs,
-                                        results_dir, weights_dir))
+                                        results_dir, weights_dir, resume))
     else:
         all_results.update(run_sequential(configs, n_episodes, n_seeds,
-                                          results_dir, weights_dir))
+                                          results_dir, weights_dir, resume))
 
     total_time = time.time() - overall_start
 
@@ -401,6 +486,37 @@ def run_all(
 # CLI
 # ============================================================
 
+def _detach(results_dir: str) -> None:
+    """Relaunch this command in the background, in a new process session.
+
+    A new session has no controlling terminal and its own process group, so
+    closing the terminal, logging out of the shell or killing the launching
+    process group does not stop the run. On macOS the run is wrapped in
+    `caffeinate -i` so the machine does not idle-sleep. Output goes to
+    <results_dir>/run.log; an existing log is renamed with its timestamp.
+    """
+    os.makedirs(results_dir, exist_ok=True)
+    log_path = os.path.join(results_dir, "run.log")
+    if os.path.exists(log_path):
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(os.path.getmtime(log_path)))
+        os.replace(log_path, os.path.join(results_dir, f"run.{stamp}.log"))
+
+    cmd = [sys.executable, "-u", os.path.abspath(__file__)] + [
+        a for a in sys.argv[1:] if a != "--detach"
+    ]
+    if sys.platform == "darwin" and shutil.which("caffeinate"):
+        cmd = ["caffeinate", "-i"] + cmd
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True,
+                                cwd=ROOT)
+    progress = os.path.join(os.path.dirname(os.path.abspath(__file__)), "progress.py")
+    print(f"Started in the background (pid {proc.pid}).")
+    print(f"  log:      {log_path}")
+    print(f"  progress: python3 {progress} --watch")
+    print(f"  stop:     kill -- -{proc.pid}   (stops the whole run; finished seeds are kept, restart with --resume)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Snake RL Experiments")
     parser.add_argument("--algo", type=str, default=None, choices=list(ALGO_IDS))
@@ -421,7 +537,14 @@ def main() -> None:
                         help="Where to write results (default: <repo>/results)")
     parser.add_argument("--weights-dir", type=str, default=WEIGHTS_DIR,
                         help="Where to write weights (default: <repo>/weights)")
+    parser.add_argument("--detach", action="store_true",
+                        help="Run in the background in a new process session (survives "
+                             "closing the terminal), logging to <results-dir>/run.log")
     args = parser.parse_args()
+
+    if args.detach:
+        _detach(args.results_dir)
+        return
 
     if args.quick:
         args.episodes = 2_000

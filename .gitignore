@@ -13,6 +13,8 @@ CLAUDE.md
 # committed; plain JSON and run logs are not.
 *.json
 results/*.log
+# Per-seed checkpoints for --resume; the combined results/*.json.gz hold the same data
+results/seeds/
 
 # LaTeX build files (paper/)
 paper/*.aux

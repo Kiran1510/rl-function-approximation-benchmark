@@ -301,12 +301,16 @@ def save_results(result: ExperimentResult, filepath: str) -> None:
     any other path is written as indented plain JSON.
     """
     os.makedirs(os.path.dirname(filepath) if os.path.dirname(filepath) else ".", exist_ok=True)
+    # Write to a temp file and rename, so an interrupted write never leaves a
+    # truncated file at `filepath` (run_experiments --resume trusts it exists).
+    tmp = f"{filepath}.tmp{os.getpid()}"
     if filepath.endswith(".gz"):
-        with gzip.open(filepath, "wt", encoding="utf-8") as f:
+        with gzip.open(tmp, "wt", encoding="utf-8") as f:
             json.dump(result.to_dict(), f, separators=(",", ":"))
     else:
-        with open(filepath, "w") as f:
+        with open(tmp, "w") as f:
             json.dump(result.to_dict(), f, indent=2)
+    os.replace(tmp, filepath)
     print(f"Results saved to {filepath}")
 
 
