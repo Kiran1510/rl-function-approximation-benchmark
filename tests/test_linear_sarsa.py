@@ -286,6 +286,38 @@ class TestTrainingLoop:
         assert not np.any(np.isnan(agent.w)), "Weights contain NaN"
         assert not np.any(np.isinf(agent.w)), "Weights contain Inf"
 
+    def test_truncation_bootstraps_termination_does_not(self):
+        """Time-limit truncation must not be passed to the agent as terminal."""
+
+        class RecordingAgent:
+            def __init__(self, action):
+                self.epsilon = 0.0
+                self.action = action
+                self.calls = []
+
+            def act(self, obs):
+                return self.action
+
+            def update(self, obs, action, reward, next_obs, next_action, terminated):
+                self.calls.append(terminated)
+
+        config = ExperimentConfig(algorithm="test", representation="compact", n_episodes=1)
+
+        # Always turning right circles in place: never dies, so the episode
+        # ends by truncation at the step limit (grid 6 -> 36 steps).
+        circler = RecordingAgent(Action.RIGHT)
+        _, _, steps, cause = _run_episode(circler, SnakeEnv(grid_size=6, seed=0), config)
+        assert cause == "max_steps"
+        assert len(circler.calls) == steps
+        assert not any(circler.calls), "truncated step was passed as terminal"
+
+        # Always going straight hits the wall: the final update is terminal.
+        runner = RecordingAgent(Action.STRAIGHT)
+        _, _, _, cause = _run_episode(runner, SnakeEnv(grid_size=6, seed=0), config)
+        assert cause == "wall_collision"
+        assert runner.calls[-1] is True
+        assert not any(runner.calls[:-1])
+
 
 # ============================================================
 # Learning sanity check

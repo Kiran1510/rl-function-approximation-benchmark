@@ -7,6 +7,7 @@ Core components:
     - save_results / load_results: JSON-based persistence.
 """
 
+import gzip
 import json
 import os
 import time
@@ -124,7 +125,7 @@ class RunLogger:
 @dataclass
 class ExperimentConfig:
     """Configuration for a single experiment (one algorithm × one representation)."""
-    algorithm: str          # e.g., "linear_sarsa", "tile_sarsa", "mlp_sarsa"
+    algorithm: str          # e.g., "linear_sarsa", "tile_sarsa", "double_dqn"
     representation: str     # e.g., "compact", "local", "extended"
     n_episodes: int = 10000
     n_seeds: int = 5
@@ -292,16 +293,27 @@ class ExperimentResult:
 # ============================================================
 
 def save_results(result: ExperimentResult, filepath: str) -> None:
-    """Save experiment results to a JSON file."""
+    """
+    Save experiment results to a JSON file.
+
+    A path ending in ``.gz`` is written as gzip-compressed compact JSON
+    (the format used by run_experiments.py, small enough to commit);
+    any other path is written as indented plain JSON.
+    """
     os.makedirs(os.path.dirname(filepath) if os.path.dirname(filepath) else ".", exist_ok=True)
-    with open(filepath, "w") as f:
-        json.dump(result.to_dict(), f, indent=2)
+    if filepath.endswith(".gz"):
+        with gzip.open(filepath, "wt", encoding="utf-8") as f:
+            json.dump(result.to_dict(), f, separators=(",", ":"))
+    else:
+        with open(filepath, "w") as f:
+            json.dump(result.to_dict(), f, indent=2)
     print(f"Results saved to {filepath}")
 
 
 def load_results(filepath: str) -> ExperimentResult:
-    """Load experiment results from a JSON file."""
-    with open(filepath, "r") as f:
+    """Load experiment results from a JSON file (``.json`` or ``.json.gz``)."""
+    opener = gzip.open if filepath.endswith(".gz") else open
+    with opener(filepath, "rt", encoding="utf-8") as f:
         data = json.load(f)
     return ExperimentResult.from_dict(data)
 

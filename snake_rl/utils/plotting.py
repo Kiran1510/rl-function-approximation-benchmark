@@ -179,11 +179,11 @@ def plot_comparison_by_representation(
     results: list,
     window: int = 100,
     save_path: Optional[str] = None,
-    figsize: tuple = (16, 5),
+    figsize: Optional[tuple] = None,
 ):
     """
-    Create a 3-panel figure: one subplot per representation, comparing
-    algorithms within each.
+    Create a multi-panel figure: one subplot per representation, comparing
+    algorithms within each. figsize defaults to (4.5 * n_panels, 5).
 
     Parameters
     ----------
@@ -203,15 +203,20 @@ def plot_comparison_by_representation(
     ALGO_LABELS = {
         "linear_sarsa": "Linear FA",
         "tile_sarsa":   "Tile Coding",
-        "mlp_sarsa":    "Double DQN",
+        "double_dqn":   "Double DQN",
+        "mlp_sarsa":    "Double DQN",   # identifier used before the rename
     }
     REP_TITLES = {
         "compact":  "Compact (11d)",
+        "compact_relative": "Compact, relative food (11d)",
         "local":    "Local Neighborhood (109d)",
         "extended": "Extended (126d)",
     }
+    REP_ORDER = list(REP_TITLES)
 
     n_panels = len(rep_groups)
+    if figsize is None:
+        figsize = (4.5 * n_panels, 5)
     # sharey=False: each representation has a different score range
     fig, axes = plt.subplots(1, n_panels, figsize=figsize, sharey=False)
     if n_panels == 1:
@@ -222,7 +227,13 @@ def plot_comparison_by_representation(
     all_algos = sorted(set(r.config.algorithm for r in results))
     algo_colors = {algo: colors[i] for i, algo in enumerate(all_algos)}
 
-    for ax, (rep_name, rep_results) in zip(axes, sorted(rep_groups.items())):
+    # Panels in representation order (unknown names last, alphabetically)
+    def _rep_key(name):
+        return (REP_ORDER.index(name) if name in REP_ORDER else len(REP_ORDER), name)
+
+    for ax, (rep_name, rep_results) in zip(
+        axes, sorted(rep_groups.items(), key=lambda kv: _rep_key(kv[0]))
+    ):
         for r in rep_results:
             mean, std = r.mean_learning_curve(window)
             episodes = np.arange(len(mean)) + window
@@ -253,16 +264,17 @@ def plot_final_performance_table(
     save_path: Optional[str] = None,
     figsize: tuple = (12, 5),
 ):
-    """Bar chart of final performance grouped by representation, log-scaled."""
+    """Bar chart of final performance grouped by representation."""
     _check_matplotlib()
 
     ALGO_LABELS = {
         "linear_sarsa": "Linear FA",
         "tile_sarsa":   "Tile Coding",
-        "mlp_sarsa":    "Double DQN",
+        "double_dqn":   "Double DQN",
+        "mlp_sarsa":    "Double DQN",   # identifier used before the rename
     }
-    REP_ORDER = ["compact", "local", "extended"]
-    ALGO_ORDER = ["linear_sarsa", "tile_sarsa", "mlp_sarsa"]
+    REP_ORDER = ["compact", "compact_relative", "local", "extended"]
+    ALGO_ORDER = ["linear_sarsa", "tile_sarsa", "double_dqn", "mlp_sarsa"]
     COLORS = ["#4878d0", "#ee854a", "#6acc65"]
 
     # Build score lookup
@@ -296,9 +308,15 @@ def plot_final_performance_table(
                         bar.get_height() + 0.4,
                         f"{mean:.1f}", ha="center", va="bottom", fontsize=8)
 
+    REP_TICKS = {
+        "compact": "Compact (11d)",
+        "compact_relative": "Compact, rel. food (11d)",
+        "local": "Local (109d)",
+        "extended": "Extended (126d)",
+    }
     ax.set_xticks(x)
-    ax.set_xticklabels(["Compact (11d)", "Local (109d)", "Extended (126d)"], fontsize=10)
-    ax.set_ylabel("Mean Score (final 1k episodes)")
+    ax.set_xticklabels([REP_TICKS.get(r, r) for r in reps], fontsize=10)
+    ax.set_ylabel(f"Mean Score (final {last_n} episodes)")
     ax.set_title(f"Final Performance: All Configurations (last {last_n} episodes)")
     ax.legend(fontsize=10)
     ax.grid(True, axis="y", alpha=0.3)
@@ -326,15 +344,17 @@ def plot_performance_heatmap(
     ALGO_LABELS = {
         "linear_sarsa": "Linear FA",
         "tile_sarsa":   "Tile Coding",
-        "mlp_sarsa":    "Double DQN",
+        "double_dqn":   "Double DQN",
+        "mlp_sarsa":    "Double DQN",   # identifier used before the rename
     }
     REP_LABELS = {
         "compact":  "Compact\n(11d)",
+        "compact_relative": "Compact,\nrelative food\n(11d)",
         "local":    "Local\n(109d)",
         "extended": "Extended\n(126d)",
     }
-    ALGO_ORDER = ["linear_sarsa", "tile_sarsa", "mlp_sarsa"]
-    REP_ORDER  = ["compact", "local", "extended"]
+    ALGO_ORDER = ["linear_sarsa", "tile_sarsa", "double_dqn", "mlp_sarsa"]
+    REP_ORDER  = ["compact", "compact_relative", "local", "extended"]
 
     scores: dict[tuple, float] = {}
     for r in results:

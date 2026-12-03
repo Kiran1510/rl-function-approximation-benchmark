@@ -46,7 +46,7 @@ The central question is: \emph{given state representations of varying complexity
     \item $-0.1$ per step (small penalty to encourage efficient paths and discourage loops)
 \end{itemize}
 
-The step penalty and food reward magnitudes follow the conventions used in most prior Snake RL work \citep{wei2018autonomous, jiang2021snakeai}. I will briefly analyze the sensitivity of learned behavior to the step penalty magnitude. The reward structure satisfies the conditions for potential-based shaping: the step penalty can be interpreted as a potential function that does not alter the optimal policy \citep{ng1999reward}.
+The step penalty and food reward magnitudes follow the conventions used in most prior Snake RL work \citep{wei2018autonomous, jiang2021snakeai}. I will briefly analyze the sensitivity of learned behavior to the step penalty magnitude. Note that the constant step penalty is part of the task reward, not potential-based shaping in the sense of \citet{ng1999reward}: it can change which policy is optimal (for example, by penalizing long but safe detours), which is one reason to analyze its magnitude.
 
 \textbf{Discount factor:} $\gamma = 0.95$.
 
@@ -58,13 +58,13 @@ Snake presents several properties that make it a compelling testbed for studying
 
 \begin{itemize}[nosep]
     \item The effective state space grows as the snake gets longer, meaning the difficulty increases within an episode---tabular methods face an inherently non-stationary effective state space.
-    \item There is a tension between short-term rewards (go straight to food) and long-term survival (don't trap yourself). Ma et al.\ showed that optimal Snake play involves NP-hard self-avoiding walk subproblems \citep{ma2016snake}.
+    \item There is a tension between short-term rewards (go straight to food) and long-term survival (don't trap yourself). Ma et al.\ argue, citing prior complexity results, that optimal Snake play involves NP-hard self-avoiding path subproblems \citep{ma2016snake}.
     \item The three state representations span a range from trivially small (where even tabular methods work) to high-dimensional (where function approximation is necessary), allowing a controlled study of when and why approximation helps.
 \end{itemize}
 
 \subsection{Prior Work and Positioning}
 
-Snake has been studied with a range of RL methods. Wei et al.\ \citep{wei2018autonomous} applied DQN with CNN processing of raw pixel frames. Bonnici et al.\ \citep{bonnici2022exploring} compared Q-learning, SARSA, PPO, and A* across vector, CNN, and raycasting representations, finding PPO with raycasting performed best. Sebastianelli et al.\ \citep{sebastianelli2021deep} showed that a sensor-based 11-value state representation with a fully connected network trains far more easily than CNN-based approaches. Jiang and Mai \citep{jiang2021snakeai} compared an 11-boolean feature vector against 60$\times$60 grayscale screenshots, finding the compact features achieved sevenfold higher scores. Liang et al.\ \citep{liang2016shallow} demonstrated more broadly that hand-crafted features with \emph{linear} function approximation can match DQN performance even on Atari games.
+Snake has been studied with a range of RL methods. Wei et al.\ \citep{wei2018autonomous} applied DQN with CNN processing of raw pixel frames. Sammut Bonnici et al.\ \citep{bonnici2022exploring} compared Q-learning, SARSA, PPO, and A*, evaluated PPO with vector, CNN, and raycasting inputs, and found PPO with raycasting performed best. Sebastianelli et al.\ \citep{sebastianelli2021deep} trained a Deep Q-learning agent on Snake and studied its hyperparameters. Jiang and Mai \citep{jiang2021snakeai} compared an 11-boolean feature vector against 60$\times$60 grayscale screenshots, finding the compact features achieved roughly sevenfold higher best scores. Liang et al.\ \citep{liang2016shallow} demonstrated more broadly that \emph{linear} function approximation over a generic, carefully designed feature set can be competitive with DQN even on Atari games.
 
 However, no prior work has systematically compared \emph{function approximation methods}---specifically hand-crafted linear features, tile coding, and small neural networks---across multiple state representations for Snake using a common on-policy TD framework. Most existing studies use off-policy DQN and focus on the deep learning side. This project fills that gap by isolating the function approximation method as the primary independent variable under controlled on-policy semi-gradient SARSA, with state representation complexity as the secondary variable.
 
@@ -278,29 +278,29 @@ Lesort, T., D\'{i}az-Rodr\'{i}guez, N., Goudou, J.-F., and Filliat, D. (2018).
 % === Snake game RL ===
 
 \bibitem[\protect\citeauthoryear{Wei et~al.}{2018}]{wei2018autonomous}
-Wei, L., Wang, Z., Yang, B., and Liu, S. (2018).
+Wei, Z., Wang, D., Zhang, M., Tan, A.-H., Miao, C., and Zhou, Y. (2018).
 \newblock Autonomous agents in Snake game via deep reinforcement learning.
-\newblock In \emph{Proceedings of the IEEE International Conference on Agents (ICA)}, pp.\ 79--82.
+\newblock In \emph{Proceedings of the IEEE International Conference on Agents (ICA)}, pp.\ 20--25.
 
-\bibitem[\protect\citeauthoryear{Bonnici et~al.}{2022}]{bonnici2022exploring}
-Bonnici, N., Vassallo, C., and Valentino, G. (2022).
+\bibitem[\protect\citeauthoryear{Sammut Bonnici et~al.}{2022}]{bonnici2022exploring}
+Sammut Bonnici, R., Saliba, C., Caligari, G.~E., and Bugeja, M. (2022).
 \newblock Exploring reinforcement learning: A case study applied to the popular Snake game.
-\newblock In \emph{Lecture Notes in Networks and Systems}, vol.\ 382, Springer, pp.\ 155--167.
+\newblock In \emph{Disruptive Technologies in Media, Arts and Design}, Lecture Notes in Networks and Systems, vol.\ 382, Springer, pp.\ 169--192.
 
 \bibitem[\protect\citeauthoryear{Ma et~al.}{2016}]{ma2016snake}
 Ma, B., Tang, M., and Zhang, J. (2016).
-\newblock Exploration of reinforcement learning to Snake.
-\newblock Stanford CS229 Project Report.
+\newblock Exploration of reinforcement learning to SNAKE.
+\newblock Stanford CS229 Project Report, Spring 2016.
 
 \bibitem[\protect\citeauthoryear{Jiang and Mai}{2021}]{jiang2021snakeai}
-Jiang, J. and Mai, M. (2021).
+Jiang, T. and Mai, C. (2021).
 \newblock SnakeAI.
-\newblock Stanford CS230 Project Report.
+\newblock Stanford CS230 Project Report, Fall 2021.
 
 \bibitem[\protect\citeauthoryear{Sebastianelli et~al.}{2021}]{sebastianelli2021deep}
-Sebastianelli, A., Tipaldi, M., Ullo, S.~L., and Ullo, A. (2021).
+Sebastianelli, A., Tipaldi, M., Ullo, S.~L., and Glielmo, L. (2021).
 \newblock A deep Q-learning based approach applied to the Snake game.
-\newblock In \emph{Proceedings of the IEEE International Conference on Signal Processing}, pp.\ 1--5.
+\newblock In \emph{Proceedings of the 29th Mediterranean Conference on Control and Automation (MED)}, pp.\ 348--353.
 
 % === Reward shaping ===
 

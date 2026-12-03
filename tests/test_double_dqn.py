@@ -58,6 +58,13 @@ class TestQNetwork:
         # 11*128 + 128 + 128*3 + 3 = 1408 + 128 + 384 + 3 = 1923
         assert n_params == 1923
 
+    def test_param_count_experiment_architecture(self):
+        """Parameter counts quoted in the README and paper for (256, 128)."""
+        expected = {11: 36_355, 109: 61_443, 126: 65_795}
+        for input_dim, n in expected.items():
+            net = QNetwork(input_dim=input_dim, hidden_dims=(256, 128), n_actions=3)
+            assert sum(p.numel() for p in net.parameters()) == n
+
 
 class TestDoubleDQNAgent:
 
@@ -191,7 +198,7 @@ class TestDoubleDQNAgent:
                               min_buffer_size=32, batch_size=32, seed=42)
         env = SnakeEnv(grid_size=10, seed=42)
         config = ExperimentConfig(
-            algorithm="mlp_sarsa", representation="compact",
+            algorithm="double_dqn", representation="compact",
             n_episodes=50, grid_size=10, alpha=0.001,
         )
         logger = train_sarsa(agent, env, config, print_every=0)
@@ -204,7 +211,7 @@ class TestDoubleDQNAgent:
                                   min_buffer_size=32, batch_size=32, seed=42)
             env = SnakeEnv(grid_size=10, seed=42)
             config = ExperimentConfig(
-                algorithm="mlp_sarsa", representation="test",
+                algorithm="double_dqn", representation="test",
                 n_episodes=20, grid_size=10, alpha=0.001,
             )
             logger = train_sarsa(agent, env, config, print_every=0)
@@ -215,7 +222,7 @@ class TestDoubleDQNAgent:
         agent = DoubleDQNAgent(rep, alpha=0.001, min_buffer_size=64, batch_size=64, seed=42)
         env = SnakeEnv(grid_size=10, seed=42)
         config = ExperimentConfig(
-            algorithm="mlp_sarsa", representation="compact",
+            algorithm="double_dqn", representation="compact",
             n_episodes=200, grid_size=10, alpha=0.001,
         )
         train_sarsa(agent, env, config, print_every=0)
@@ -240,7 +247,7 @@ class TestDoubleDQNLearningSanity:
                               gamma=0.95, min_buffer_size=200, batch_size=32, seed=42)
         env = SnakeEnv(grid_size=10, seed=42)
         config = ExperimentConfig(
-            algorithm="mlp_sarsa", representation="compact",
+            algorithm="double_dqn", representation="compact",
             n_episodes=3000, grid_size=10, gamma=0.95,
             epsilon_start=1.0, epsilon_end=0.05,
             epsilon_decay_fraction=0.8, alpha=0.001,

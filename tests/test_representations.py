@@ -16,6 +16,7 @@ import numpy as np
 from snake_rl.env.snake_env import SnakeEnv, Action, UP, DOWN, LEFT_DIR, RIGHT_DIR
 from snake_rl.representations.features import (
     CompactRepresentation,
+    CompactRelativeRepresentation,
     LocalNeighborhoodRepresentation,
     ExtendedRepresentation,
     get_representation,
@@ -340,6 +341,94 @@ class TestExtendedRepresentation:
 
 
 # ============================================================
+# Compact Relative Representation Tests
+# ============================================================
+
+def _obs(head, direction, food, grid_size=10):
+    """Minimal observation: a length-1 snake, so no body danger."""
+    return {"snake": [head], "food": food, "direction": direction,
+            "score": 0, "steps": 0, "grid_size": grid_size}
+
+
+class TestCompactRelativeRepresentation:
+
+    def test_dimensions(self):
+        rep = CompactRelativeRepresentation()
+        assert rep.state_dim == 11
+        assert rep.feature_dim == 33
+
+    def test_first_seven_features_match_compact(self):
+        """Danger and heading bits are identical to Compact; only food differs."""
+        env = SnakeEnv(grid_size=10, seed=3)
+        rel, comp = CompactRelativeRepresentation(), CompactRepresentation()
+        rng = np.random.default_rng(0)
+        for _ in range(20):
+            obs, _ = env.reset()
+            done = False
+            while not done:
+                np.testing.assert_array_equal(
+                    rel.get_state_features(obs)[:7], comp.get_state_features(obs)[:7]
+                )
+                obs, _, te, tr, _ = env.step(int(rng.integers(3)))
+                done = te or tr
+
+    def test_food_ahead_for_every_heading(self):
+        rep = CompactRelativeRepresentation()
+        head = (5, 5)
+        for d in (UP, DOWN, LEFT_DIR, RIGHT_DIR):
+            food = (head[0] + 3 * d[0], head[1] + 3 * d[1])
+            f = rep.get_state_features(_obs(head, d, food))[7:]
+            np.testing.assert_array_equal(f, [1, 0, 0, 0])
+
+    def test_food_behind_for_every_heading(self):
+        rep = CompactRelativeRepresentation()
+        head = (5, 5)
+        for d in (UP, DOWN, LEFT_DIR, RIGHT_DIR):
+            food = (head[0] - 2 * d[0], head[1] - 2 * d[1])
+            f = rep.get_state_features(_obs(head, d, food))[7:]
+            np.testing.assert_array_equal(f, [0, 1, 0, 0])
+
+    def test_left_right_agree_with_env_turns(self):
+        """'Food left' must mean the cell the LEFT action moves toward."""
+        rep = CompactRelativeRepresentation()
+        head = (5, 5)
+        for d in (UP, DOWN, LEFT_DIR, RIGHT_DIR):
+            env = SnakeEnv(grid_size=10)
+            env.reset()
+            env.snake.clear(); env.snake.append(head); env.direction = d
+            left_dir = env._resolve_action(Action.LEFT)
+            right_dir = env._resolve_action(Action.RIGHT)
+            food_l = (head[0] + 2 * left_dir[0], head[1] + 2 * left_dir[1])
+            food_r = (head[0] + 2 * right_dir[0], head[1] + 2 * right_dir[1])
+            np.testing.assert_array_equal(
+                rep.get_state_features(_obs(head, d, food_l))[7:], [0, 0, 1, 0])
+            np.testing.assert_array_equal(
+                rep.get_state_features(_obs(head, d, food_r))[7:], [0, 0, 0, 1])
+
+    def test_diagonal_food_sets_two_bits(self):
+        rep = CompactRelativeRepresentation()
+        # Heading right; food up-and-ahead -> ahead + left (up is left of right)
+        f = rep.get_state_features(_obs((5, 5), RIGHT_DIR, (8, 2)))[7:]
+        np.testing.assert_array_equal(f, [1, 0, 1, 0])
+
+    def test_same_information_as_compact(self):
+        """Absolute food bits are recoverable from heading + relative food bits."""
+        env = SnakeEnv(grid_size=10, seed=7)
+        rel, comp = CompactRelativeRepresentation(), CompactRepresentation()
+        seen = {}
+        rng = np.random.default_rng(1)
+        for _ in range(30):
+            obs, _ = env.reset()
+            done = False
+            while not done:
+                r = tuple(rel.get_state_features(obs)[3:11])
+                c = tuple(comp.get_state_features(obs)[7:11])
+                assert seen.setdefault(r, c) == c, "relative bits map to two absolute patterns"
+                obs, _, te, tr, _ = env.step(int(rng.integers(3)))
+                done = te or tr
+
+
+# ============================================================
 # Cross-representation Tests
 # ============================================================
 
@@ -349,7 +438,7 @@ class TestCrossRepresentation:
         """All representations should produce valid output for a normal game state."""
         env = SnakeEnv(grid_size=10, seed=42)
         obs, _ = env.reset()
-        for name in ["compact", "local", "extended"]:
+        for name in ["compact", "compact_relative", "local", "extended"]:
             rep = get_representation(name)
             feats = rep.get_state_features(obs)
             assert feats.ndim == 1

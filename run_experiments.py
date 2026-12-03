@@ -2,17 +2,28 @@
 Experiment runner.
 
     1. DoubleDQNAgent — replay buffer (50k), Q-learning target, target network
-    2. Distance-based reward shaping — small bonus for moving toward food
+    2. No reward shaping: every agent is trained on the same environment reward
+       (+10 food, -10 death, -0.1 per step), so the comparison is not confounded
+       by a denser reward signal for one algorithm
     3. max_steps_factor=3 (1,200 steps max)
     4. Larger tile hash table (262,144)
     5. Epsilon decay over 80% of training
     6. Default 20,000 episodes (DQN needs more steps to converge with replay)
 
 Usage:
-    python run_experiments.py                          # all configs
+    python run_experiments.py                          # all configs, one process
+    python run_experiments.py --jobs 10                # all configs, 10 worker processes
+    python run_experiments.py --parallel               # same, one worker per CPU core
     python run_experiments.py --quick                  # 2k eps, 2 seeds
-    python run_experiments.py --algo mlp --rep compact # single config
-    python run_experiments.py --resume                 # skip existing results
+    python run_experiments.py --algo dqn --rep compact # single config
+    python run_experiments.py --resume                 # skip configs with saved results
+
+With --jobs/--parallel, every (configuration, seed) pair is an independent
+task in one shared process pool, so several configurations run at once and
+all cores stay busy. Each worker is limited to one BLAS/PyTorch thread so the
+workers don't compete for cores. A configuration's results file is written as
+soon as all of its seeds have finished, so --resume can pick up after an
+interruption.
 """
 
 import argparse
@@ -27,13 +38,14 @@ import numpy as np
 
 from snake_rl.env.snake_env import SnakeEnv
 from snake_rl.representations.features import (
-    CompactRepresentation, LocalNeighborhoodRepresentation, ExtendedRepresentation,
+    CompactRepresentation, CompactRelativeRepresentation,
+    LocalNeighborhoodRepresentation, ExtendedRepresentation,
 )
 from snake_rl.agents.linear_sarsa import LinearSarsaAgent
 from snake_rl.agents.tile_sarsa import TileCodingSarsaAgent
 from snake_rl.agents.train import train_sarsa
 from snake_rl.utils.experiment import (
-    ExperimentConfig, ExperimentResult, save_results, load_results,
+    ExperimentConfig, ExperimentResult, RunLogger, save_results, load_results,
 )
 from snake_rl.utils.save_load import save_agent
 
@@ -43,53 +55,6 @@ try:
 except ImportError:
     HAS_TORCH = False
     print("WARNING: PyTorch not installed. DQN experiments will be skipped.")
-
-
-# ============================================================
-# Reward shaping wrapper
-# ============================================================
-
-class DistanceShapingWrapper:
-    """
-    Adds potential-based reward shaping: F(s, s') = shaping_factor * (d(s) - d(s'))
-    where d is the Manhattan distance from the snake's head to the food.
-
-    Moving closer to food gives a small positive bonus; moving away gives a
-    small penalty. This doesn't change the optimal policy (Ng et al., 1999)
-    but provides a denser reward signal that speeds up learning.
-
-    The bonus is not applied when food is eaten (the food position resets,
-    so the distance comparison would be meaningless).
-    """
-
-    def __init__(self, env: SnakeEnv, shaping_factor: float = 0.5):
-        self._env = env
-        self.shaping_factor = shaping_factor
-        self._prev_dist: float = 0.0
-
-    def reset(self, seed=None):
-        obs, info = self._env.reset(seed=seed)
-        self._prev_dist = self._dist(obs)
-        return obs, info
-
-    def step(self, action: int):
-        obs, reward, terminated, truncated, info = self._env.step(action)
-        if not terminated:
-            curr_dist = self._dist(obs)
-            ate_food = reward >= 5.0   # food reward is +10; step reward is -0.1
-            if not ate_food:
-                reward += self.shaping_factor * (self._prev_dist - curr_dist)
-            self._prev_dist = curr_dist
-        return obs, reward, terminated, truncated, info
-
-    @staticmethod
-    def _dist(obs: dict) -> float:
-        hx, hy = obs["snake"][0]
-        fx, fy = obs["food"]
-        return float(abs(fx - hx) + abs(fy - hy))
-
-    def __getattr__(self, name: str):
-        return getattr(self._env, name)
 
 
 # ============================================================
@@ -103,8 +68,17 @@ MAX_STEPS_FACTOR = 3   # 3 × 400 = 1,200 steps max
 
 REPRESENTATIONS = {
     "compact":  CompactRepresentation,
+    # Diagnostic: Compact with heading-relative food direction (same 11 dims)
+    "compact_relative": CompactRelativeRepresentation,
     "local":    LocalNeighborhoodRepresentation,
     "extended": ExtendedRepresentation,
+}
+
+# CLI key -> algorithm identifier used in result files, weight files and plots
+ALGO_IDS = {
+    "linear": "linear_sarsa",
+    "tile":   "tile_sarsa",
+    "dqn":    "double_dqn",
 }
 
 ALGO_CONFIGS = {
@@ -115,15 +89,14 @@ ALGO_CONFIGS = {
     "tile": {
         "alpha": 0.05,
         "algo_params": {
-            # n_tilings per rep: compact is low-dim so 8 tilings works well;
-            # local/extended are 109+/126+ dims — 8 tilings hurts speed with
-            # no quality gain given the 262k hash table size.
-            "n_tilings": {"compact": 8, "local": 4, "extended": 4},
+            # 4 tilings for the 109/126-dim reps to save compute (the tile
+            # coder loops over every dimension in Python per tiling/action).
+            "n_tilings": {"compact": 8, "compact_relative": 8, "local": 4, "extended": 4},
             "n_tiles_per_dim": 4,
             "max_size": 262_144,
         },
     },
-    "mlp": {
+    "dqn": {
         "alpha": 0.001,
         "algo_params": {
             "hidden_dims": (256, 128),
@@ -135,21 +108,19 @@ ALGO_CONFIGS = {
 }
 
 
-def make_env(seed: int, use_shaping: bool = True) -> SnakeEnv:
-    env = SnakeEnv(
+def make_env(seed: int) -> SnakeEnv:
+    """Training environment, identical for every algorithm (no reward shaping)."""
+    return SnakeEnv(
         grid_size=GRID_SIZE,
         max_steps_factor=MAX_STEPS_FACTOR,
         seed=seed,
     )
-    if use_shaping:
-        return DistanceShapingWrapper(env, shaping_factor=0.5)
-    return env
 
 
 def make_config(algo: str, rep: str, n_episodes: int, n_seeds: int) -> ExperimentConfig:
     ac = ALGO_CONFIGS[algo]
     return ExperimentConfig(
-        algorithm=f"{algo}_sarsa",
+        algorithm=ALGO_IDS[algo],
         representation=rep,
         n_episodes=n_episodes,
         n_seeds=n_seeds,
@@ -187,13 +158,13 @@ def make_agent(algo: str, rep_instance, config: ExperimentConfig, seed: int, env
         )
         agent.initialize(env)
         return agent
-    elif algo == "mlp":
+    elif algo == "dqn":
         if not HAS_TORCH:
             raise ImportError("PyTorch required for DQN agent")
         p = config.algo_params
         return DoubleDQNAgent(
             representation=rep_instance,
-            hidden_dims=p.get("hidden_dims", (256, 128)),
+            hidden_dims=tuple(p.get("hidden_dims", (256, 128))),
             alpha=config.alpha,
             gamma=config.gamma,
             buffer_capacity=p.get("buffer_capacity", 50_000),
@@ -205,104 +176,154 @@ def make_agent(algo: str, rep_instance, config: ExperimentConfig, seed: int, env
         raise ValueError(f"Unknown algorithm: {algo}")
 
 
+def run_name(algo: str, rep: str) -> str:
+    return f"{ALGO_IDS[algo]}__{rep}"
+
+
+def weight_name(algo: str, rep: str, seed: int) -> str:
+    return f"{run_name(algo, rep)}_seed{seed}"
+
+
 def result_path(algo: str, rep: str) -> str:
-    return os.path.join(RESULTS_DIR, f"{algo}_sarsa__{rep}.json")
+    return os.path.join(RESULTS_DIR, f"{run_name(algo, rep)}.json.gz")
+
+
+# Rough relative cost per seed, used only to start the slowest tasks first
+def _task_cost(algo: str, rep: str) -> int:
+    if algo == "dqn":
+        return 3
+    if algo == "tile" and rep in ("local", "extended"):
+        return 3
+    return 1
 
 
 # ============================================================
-# Parallel worker  (must be module-level for macOS spawn)
+# Worker  (must be module-level for macOS spawn)
 # ============================================================
 
-def _seed_worker(args: tuple) -> tuple:
-    """Train one seed in a subprocess. Returns (logger_dict, seed, summary)."""
-    algo, rep_name, config_dict, seed, use_shaping = args
+def _limit_threads() -> None:
+    """One BLAS/PyTorch thread per process, so parallel workers don't oversubscribe."""
+    if HAS_TORCH:
+        import torch
+        torch.set_num_threads(1)
 
-    from snake_rl.utils.experiment import ExperimentConfig, RunLogger
-    from snake_rl.agents.train import train_sarsa
 
-    config = ExperimentConfig.from_dict(config_dict)
-    rep_instance = REPRESENTATIONS[rep_name]()
-    env = make_env(seed + 1000, use_shaping=use_shaping)
-    agent = make_agent(algo, rep_instance, config, seed, env)
+def _train_one(algo: str, rep_name: str, config: ExperimentConfig, seed: int,
+               progress_every: int = 0) -> RunLogger:
+    """Train one seed, save its weights and return its logger."""
+    env = make_env(seed + 1000)   # env seed offset so env seed != agent seed
+    agent = make_agent(algo, REPRESENTATIONS[rep_name](), config, seed, env)
 
-    logger = train_sarsa(agent, env, config, print_every=0)
+    label = f"{weight_name(algo, rep_name, seed)}"
+    start = time.time()
+
+    def _progress(episode, score, logger):
+        if progress_every and (episode + 1) % progress_every == 0:
+            recent = logger.scores[-progress_every:]
+            print(f"  [{label}] episode {episode + 1:>6d}/{config.n_episodes} | "
+                  f"avg score {np.mean(recent):6.2f} | eps {agent.epsilon:.3f} | "
+                  f"{(time.time() - start) / 60:5.1f} min", flush=True)
+
+    logger = train_sarsa(agent, env, config, print_every=0, callback=_progress)
 
     os.makedirs(WEIGHTS_DIR, exist_ok=True)
-    save_agent(agent, f"{algo}_sarsa__{rep_name}_seed{seed}", WEIGHTS_DIR)
+    save_agent(agent, weight_name(algo, rep_name, seed), WEIGHTS_DIR)
+    return logger
 
-    return logger.to_dict(), seed, logger.summary()
+
+def _seed_worker(args: tuple) -> tuple:
+    """Train one seed in a subprocess. Returns (algo, rep, seed, logger_dict, seconds)."""
+    algo, rep_name, config_dict, seed, progress_every = args
+    _limit_threads()
+    config = ExperimentConfig.from_dict(config_dict)
+    start = time.time()
+    logger = _train_one(algo, rep_name, config, seed, progress_every)
+    return algo, rep_name, seed, logger.to_dict(), time.time() - start
 
 
 # ============================================================
 # Experiment execution
 # ============================================================
 
-def run_single(
-    algo: str,
-    rep: str,
-    n_episodes: int,
-    n_seeds: int,
-    seeds: list[int],
-    print_every: int = 500,
-    parallel: bool = False,
-) -> ExperimentResult:
-    config = make_config(algo, rep, n_episodes, n_seeds)
+def _finish_config(algo: str, rep: str, config: ExperimentConfig,
+                   loggers: dict[int, RunLogger]) -> ExperimentResult:
+    """Assemble seeds in seed order, save the result file and print a summary."""
     result = ExperimentResult(config)
-    use_shaping = (algo == "mlp")
-
-    print(f"\n{'#'*70}")
-    print(f"# {algo.upper()} SARSA × {rep.upper()}")
-    print(f"# {n_episodes} episodes × {len(seeds)} seeds  |  shaping={use_shaping}  |  parallel={parallel}")
-    print(f"{'#'*70}")
-
-    os.makedirs(WEIGHTS_DIR, exist_ok=True)
-    os.makedirs(RESULTS_DIR, exist_ok=True)
-
-    if parallel and len(seeds) > 1:
-        n_workers = min(len(seeds), os.cpu_count() or 4)
-        print(f"\n  Spawning {n_workers} worker processes...")
-        args_list = [
-            (algo, rep, config.to_dict(), seed, use_shaping)
-            for seed in seeds
-        ]
-        with ProcessPoolExecutor(max_workers=n_workers) as pool:
-            futures = {pool.submit(_seed_worker, a): a[3] for a in args_list}
-            for future in as_completed(futures):
-                logger_dict, seed, summary = future.result()
-                from snake_rl.utils.experiment import RunLogger
-                logger = RunLogger.from_dict(logger_dict)
-                result.add_run(logger, seed)
-                print(
-                    f"  seed={seed} done | "
-                    f"final={summary['mean_score_final']:.2f} ± {summary['std_score_final']:.2f} | "
-                    f"max={summary['max_score']} | "
-                    f"weights: {algo}_sarsa__{rep}_seed{seed}"
-                )
-    else:
-        for i, seed in enumerate(seeds):
-            print(f"\n--- Seed {i+1}/{len(seeds)} (seed={seed}) ---")
-            rep_instance = REPRESENTATIONS[rep]()
-            env = make_env(seed + 1000, use_shaping=use_shaping)
-            agent = make_agent(algo, rep_instance, config, seed, env)
-
-            start = time.time()
-            logger = train_sarsa(agent, env, config, print_every=print_every)
-            elapsed = time.time() - start
-
-            result.add_run(logger, seed)
-            summary = logger.summary()
-            print(
-                f"  Done in {elapsed:.0f}s | "
-                f"Final: {summary['mean_score_final']:.2f} ± {summary['std_score_final']:.2f} | "
-                f"Max: {summary['max_score']}"
-            )
-            save_agent(agent, f"{algo}_sarsa__{rep}_seed{seed}", WEIGHTS_DIR)
-
+    for seed in sorted(loggers):
+        result.add_run(loggers[seed], seed)
     save_results(result, result_path(algo, rep))
     perf = result.final_performance()
-    print(f"\n  >> {algo}_sarsa × {rep}: {perf['mean_score']:.2f} ± {perf['std_score']:.2f}")
-    print(f"  Weights saved: {WEIGHTS_DIR}/{algo}_sarsa__{rep}_seed{{0..{len(seeds)-1}}}")
+    print(f"  >> {run_name(algo, rep)}: {perf['mean_score']:.2f} ± {perf['std_score']:.2f} "
+          f"(per seed: {[round(m, 2) for m in perf['per_seed_means']]})", flush=True)
     return result
+
+
+def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int) -> dict:
+    results = {}
+    seeds = list(range(n_seeds))
+    for i, (algo, rep) in enumerate(configs, 1):
+        config = make_config(algo, rep, n_episodes, n_seeds)
+        print(f"\n[{i}/{len(configs)}] {run_name(algo, rep)}", flush=True)
+        loggers = {}
+        for seed in seeds:
+            start = time.time()
+            loggers[seed] = _train_one(algo, rep, config, seed,
+                                       progress_every=max(n_episodes // 10, 100))
+            s = loggers[seed].summary()
+            print(f"  seed={seed} done in {time.time() - start:.0f}s | "
+                  f"final(last 100)={s['mean_score_final']:.2f} | max={s['max_score']}", flush=True)
+        results[(algo, rep)] = _finish_config(algo, rep, config, loggers)
+    return results
+
+
+def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int) -> dict:
+    # Inherited by the spawned workers: keep NumPy/BLAS single-threaded too
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS"):
+        os.environ.setdefault(var, "1")
+
+    configs_by_key = {c: make_config(c[0], c[1], n_episodes, n_seeds) for c in configs}
+    progress_every = max(n_episodes // 10, 100)
+    tasks = [
+        (algo, rep, configs_by_key[(algo, rep)].to_dict(), seed, progress_every)
+        for (algo, rep) in configs
+        for seed in range(n_seeds)
+    ]
+    tasks.sort(key=lambda t: -_task_cost(t[0], t[1]))   # slowest first
+
+    print(f"\n  {len(tasks)} tasks ({len(configs)} configs × {n_seeds} seeds) "
+          f"on {jobs} worker processes", flush=True)
+
+    pending = {c: {} for c in configs}
+    results, failures = {}, []
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(_seed_worker, t): t for t in tasks}
+        for n_done, future in enumerate(as_completed(futures), 1):
+            algo, rep, seed = futures[future][0], futures[future][1], futures[future][3]
+            try:
+                _, _, _, logger_dict, seconds = future.result()
+            except Exception as e:  # keep the other runs going
+                failures.append((weight_name(algo, rep, seed), repr(e)))
+                print(f"  FAILED {weight_name(algo, rep, seed)}: {e!r}", flush=True)
+                continue
+            logger = RunLogger.from_dict(logger_dict)
+            s = logger.summary()
+            print(f"  [{n_done}/{len(tasks)}] {weight_name(algo, rep, seed)} done in "
+                  f"{seconds / 60:.1f} min | final(last 100)={s['mean_score_final']:.2f} | "
+                  f"max={s['max_score']}", flush=True)
+            pending[(algo, rep)][seed] = logger
+            if len(pending[(algo, rep)]) == n_seeds:
+                results[(algo, rep)] = _finish_config(
+                    algo, rep, configs_by_key[(algo, rep)], pending.pop((algo, rep))
+                )
+
+    for name, err in failures:
+        print(f"  FAILED: {name}: {err}")
+    for (algo, rep), done in pending.items():
+        if done:
+            print(f"  INCOMPLETE (not saved): {run_name(algo, rep)} — "
+                  f"{len(done)}/{n_seeds} seeds finished")
+    return results
 
 
 def run_all(
@@ -311,50 +332,40 @@ def run_all(
     n_episodes: int,
     n_seeds: int,
     resume: bool = False,
-    parallel: bool = False,
+    jobs: int = 1,
 ) -> None:
-    seeds = list(range(n_seeds))
-    all_results = {}
-    total = len(algos) * len(reps)
-    completed = 0
-
     os.makedirs(RESULTS_DIR, exist_ok=True)
+    os.makedirs(WEIGHTS_DIR, exist_ok=True)
     overall_start = time.time()
 
     print("=" * 70)
     print("SNAKE RL EXPERIMENTS")
     print(f"  max_steps_factor : {MAX_STEPS_FACTOR}  ({GRID_SIZE**2 * MAX_STEPS_FACTOR} steps max)")
+    print(f"  reward shaping   : none")
     print(f"  tile hash size   : {ALGO_CONFIGS['tile']['algo_params']['max_size']:,}")
-    print(f"  MLP architecture : {ALGO_CONFIGS['mlp']['algo_params']['hidden_dims']}")
-    print(f"  replay buffer    : {ALGO_CONFIGS['mlp']['algo_params']['buffer_capacity']:,}")
-    print(f"  episodes         : {n_episodes}  |  seeds: {n_seeds}")
-    print("=" * 70)
+    print(f"  DQN architecture : {ALGO_CONFIGS['dqn']['algo_params']['hidden_dims']}")
+    print(f"  replay buffer    : {ALGO_CONFIGS['dqn']['algo_params']['buffer_capacity']:,}")
+    print(f"  episodes         : {n_episodes}  |  seeds: {n_seeds}  |  jobs: {jobs}")
+    print("=" * 70, flush=True)
 
+    all_results = {}
+    configs = []
     for algo in algos:
-        if algo == "mlp" and not HAS_TORCH:
-            print(f"\nSKIPPING {algo} (PyTorch not installed)")
-            completed += len(reps)
+        if algo == "dqn" and not HAS_TORCH:
+            print(f"SKIPPING {algo} (PyTorch not installed)")
             continue
-
         for rep in reps:
-            completed += 1
             fp = result_path(algo, rep)
-
             if resume and os.path.exists(fp):
-                print(f"\n[{completed}/{total}] {algo} × {rep} — SKIPPING (results exist)")
-                try:
-                    all_results[(algo, rep)] = load_results(fp)
-                except Exception:
-                    pass
+                print(f"SKIPPING {run_name(algo, rep)} (results exist)")
+                all_results[(algo, rep)] = load_results(fp)
                 continue
+            configs.append((algo, rep))
 
-            print(f"\n[{completed}/{total}] {algo} × {rep}")
-            result = run_single(
-                algo, rep, n_episodes, n_seeds, seeds,
-                print_every=max(n_episodes // 10, 100),
-                parallel=parallel,
-            )
-            all_results[(algo, rep)] = result
+    if jobs > 1:
+        all_results.update(run_parallel(configs, n_episodes, n_seeds, jobs))
+    else:
+        all_results.update(run_sequential(configs, n_episodes, n_seeds))
 
     total_time = time.time() - overall_start
 
@@ -362,19 +373,16 @@ def run_all(
     print("EXPERIMENT SUMMARY")
     print("=" * 70)
     print(f"Total time: {total_time / 60:.1f} minutes\n")
-    print(f"{'Algorithm':<20} {'Representation':<15} {'Mean Score':>12} {'± Std':>8} {'Max':>6}")
-    print("-" * 64)
-
+    print(f"{'Configuration':<32} {'Mean Score':>12} {'± Std':>8} {'Max':>6}")
+    print("-" * 62)
     for algo in algos:
         for rep in reps:
             key = (algo, rep)
             if key in all_results:
                 perf = all_results[key].final_performance()
                 max_s = max(max(lg.scores) for lg in all_results[key].run_loggers)
-                print(
-                    f"{algo+'_sarsa':<20} {rep:<15} "
-                    f"{perf['mean_score']:>12.2f} {perf['std_score']:>8.2f} {max_s:>6d}"
-                )
+                print(f"{run_name(algo, rep):<32} "
+                      f"{perf['mean_score']:>12.2f} {perf['std_score']:>8.2f} {max_s:>6d}")
 
     print(f"\nResults saved to: {os.path.abspath(RESULTS_DIR)}/")
 
@@ -385,10 +393,8 @@ def run_all(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Snake RL Experiments")
-    parser.add_argument("--algo", type=str, default=None,
-                        choices=["linear", "tile", "mlp"])
-    parser.add_argument("--rep", type=str, default=None,
-                        choices=["compact", "local", "extended"])
+    parser.add_argument("--algo", type=str, default=None, choices=list(ALGO_IDS))
+    parser.add_argument("--rep", type=str, default=None, choices=list(REPRESENTATIONS))
     parser.add_argument("--episodes", type=int, default=20_000,
                         help="Episodes per seed (default: 20000)")
     parser.add_argument("--seeds", type=int, default=5,
@@ -397,18 +403,22 @@ def main() -> None:
                         help="Quick test: 2000 episodes, 2 seeds")
     parser.add_argument("--resume", action="store_true",
                         help="Skip configs with existing results")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="Worker processes; every (config, seed) pair is one task (default: 1)")
     parser.add_argument("--parallel", action="store_true",
-                        help="Run seeds in parallel (one process per seed)")
+                        help="Shorthand for --jobs <number of CPU cores>")
     args = parser.parse_args()
 
     if args.quick:
         args.episodes = 2_000
         args.seeds = 2
+    if args.parallel:
+        args.jobs = max(args.jobs, os.cpu_count() or 1)
 
-    algos = [args.algo] if args.algo else ["linear", "tile", "mlp"]
-    reps  = [args.rep]  if args.rep  else ["compact", "local", "extended"]
+    algos = [args.algo] if args.algo else list(ALGO_IDS)
+    reps  = [args.rep]  if args.rep  else list(REPRESENTATIONS)
 
-    run_all(algos, reps, args.episodes, args.seeds, resume=args.resume, parallel=args.parallel)
+    run_all(algos, reps, args.episodes, args.seeds, resume=args.resume, jobs=args.jobs)
 
 
 if __name__ == "__main__":

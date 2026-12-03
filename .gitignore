@@ -6,7 +6,9 @@ __pycache__/
 dist/
 build/
 .env
-results/
-*.json
-!requirements.txt
 CLAUDE.md
+
+# Experiment outputs: the compressed result files (results/*.json.gz) are
+# committed; plain JSON and run logs are not.
+*.json
+results/*.log

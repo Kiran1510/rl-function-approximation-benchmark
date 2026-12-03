@@ -1,7 +1,7 @@
 """
 Save and load trained agent weights.
 
-Supports all three agent types: Linear FA, Tile Coding, DQN.
+Supports all three agent types: Linear FA, Tile Coding (.npz) and Double DQN (.pt).
 """
 
 import os

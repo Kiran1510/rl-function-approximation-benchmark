@@ -109,8 +109,8 @@ class TestExperimentConfig:
         assert config.grid_size == 20
 
     def test_name_property(self):
-        config = ExperimentConfig(algorithm="mlp_sarsa", representation="extended")
-        assert config.name == "mlp_sarsa__extended"
+        config = ExperimentConfig(algorithm="double_dqn", representation="extended")
+        assert config.name == "double_dqn__extended"
 
     def test_to_dict_and_back(self):
         config = ExperimentConfig(
@@ -130,7 +130,7 @@ class TestExperimentConfig:
 
     def test_custom_params(self):
         config = ExperimentConfig(
-            algorithm="mlp_sarsa",
+            algorithm="double_dqn",
             representation="compact",
             algo_params={"hidden_size": 128, "lr": 0.001},
         )

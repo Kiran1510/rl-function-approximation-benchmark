@@ -26,12 +26,8 @@ FIGURES_DIR = "figures"
 
 
 def _output_name(name: str) -> str:
-    """Translate algo identifier in OUTPUT filenames: mlp_sarsa → double_dqn.
-
-    The string 'mlp_sarsa' is preserved as the algo identifier in input data
-    (result JSONs, weight files, CLI args), but generated artifact filenames
-    use 'double_dqn' for accuracy.
-    """
+    """Output filename stem for a run. Results written before the rename used
+    the identifier 'mlp_sarsa' for the Double DQN; map it to 'double_dqn'."""
     return name.replace("mlp_sarsa", "double_dqn")
 
 
@@ -43,7 +39,7 @@ def load_all_results(results_dir: str) -> dict:
         return results
 
     for fname in sorted(os.listdir(results_dir)):
-        if fname.endswith(".json"):
+        if fname.endswith(".json") or fname.endswith(".json.gz"):
             filepath = os.path.join(results_dir, fname)
             try:
                 result = load_results(filepath)
@@ -74,10 +70,12 @@ def generate_all_plots(results: dict, figures_dir: str):
     ALGO_DISPLAY = {
         "linear_sarsa": "Linear FA",
         "tile_sarsa":   "Tile Coding",
-        "mlp_sarsa":    "Double DQN",
+        "double_dqn":   "Double DQN",
+        "mlp_sarsa":    "Double DQN",   # identifier used before the rename
     }
     REP_DISPLAY = {
         "compact":  "Compact (11d)",
+        "compact_relative": "Compact, relative food (11d)",
         "local":    "Local (109d)",
         "extended": "Extended (126d)",
     }
@@ -120,9 +118,9 @@ def generate_all_plots(results: dict, figures_dir: str):
                 save_path=save_path,
             )
 
-    # 4. Three-panel comparison by representation
+    # 4. Multi-panel comparison (one panel per representation)
     if len(all_results) >= 3:
-        print("\n--- Three-panel comparison ---")
+        print("\n--- Per-representation panel comparison ---")
         save_path = os.path.join(figures_dir, "comparison_by_representation.png")
         plot_comparison_by_representation(all_results, save_path=save_path)
 

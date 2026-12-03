@@ -114,9 +114,14 @@ def _run_episode(agent, env: SnakeEnv, config: ExperimentConfig) -> tuple:
     so the loop follows the pattern:
         1. Observe S, choose A
         2. Take A, observe R, S'
-        3. Choose A' (using current policy)
+        3. Choose A' (using current policy) unless S' is terminal
         4. Update with (S, A, R, S', A')
         5. S <- S', A <- A'
+
+    Only true termination (death) drops the bootstrap term. Truncation
+    (hitting the step limit) is not a property of the MDP state, so the
+    update still bootstraps from S' (Pardo et al., 2018, "Time Limits in
+    Reinforcement Learning").
 
     Returns
     -------
@@ -134,33 +139,23 @@ def _run_episode(agent, env: SnakeEnv, config: ExperimentConfig) -> tuple:
         done = terminated or truncated
         total_reward += reward
 
-        if done:
-            # Terminal update: no next action needed
-            agent.update(
-                obs=obs,
-                action=action,
-                reward=reward,
-                next_obs=next_obs,
-                next_action=0,  # placeholder, not used when terminated=True
-                terminated=True,
-            )
-        else:
-            # Choose next action under current policy (SARSA is on-policy)
-            next_action = agent.act(next_obs)
+        # Choose next action under current policy (SARSA is on-policy).
+        # On termination there is no next action; 0 is a placeholder that
+        # agents ignore when terminated=True.
+        next_action = 0 if terminated else agent.act(next_obs)
 
-            # Update
-            agent.update(
-                obs=obs,
-                action=action,
-                reward=reward,
-                next_obs=next_obs,
-                next_action=next_action,
-                terminated=False,
-            )
+        agent.update(
+            obs=obs,
+            action=action,
+            reward=reward,
+            next_obs=next_obs,
+            next_action=next_action,
+            terminated=terminated,
+        )
 
-            # Advance
-            obs = next_obs
-            action = next_action
+        # Advance
+        obs = next_obs
+        action = next_action
 
     cause = info.get("cause", "unknown")
     return total_reward, env.score, env.steps, cause

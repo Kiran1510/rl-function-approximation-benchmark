@@ -4,21 +4,21 @@ Record and visualize trained agents playing Snake.
 Features:
     - Record gameplay as GIF animations
     - Live Pygame playback of trained agents
-    - Side-by-side comparison of multiple agents
     - Overlay Q-values and agent info on screen
 
+Agents are trained by run_experiments.py; this script only loads saved
+weights (weights/<algorithm>__<rep>_seed<N>). Playback uses the same
+20x20 grid and 1,200-step limit as training.
+
 Usage:
-    # Train all agents and save weights
-    python record_gameplay.py --train
-
-    # Record GIFs for all saved agents
-    python record_gameplay.py --record
-
-    # Watch a specific agent play live
+    # Watch a specific agent play live (seed 0 by default)
     python record_gameplay.py --watch tile compact
+    python record_gameplay.py --watch dqn extended --seed 3
 
-    # Record a specific agent
+    # Record a GIF of one agent
     python record_gameplay.py --record --algo tile --rep compact
+
+    # Record GIFs for every configuration: use record_all_gifs.py
 """
 
 import argparse
@@ -32,13 +32,13 @@ import numpy as np
 
 from snake_rl.env.snake_env import SnakeEnv
 from snake_rl.representations.features import (
-    CompactRepresentation, LocalNeighborhoodRepresentation, ExtendedRepresentation,
+    CompactRepresentation, CompactRelativeRepresentation,
+    LocalNeighborhoodRepresentation, ExtendedRepresentation,
 )
 from snake_rl.agents.linear_sarsa import LinearSarsaAgent
 from snake_rl.agents.tile_sarsa import TileCodingSarsaAgent
-from snake_rl.agents.train import train_sarsa
-from snake_rl.utils.experiment import ExperimentConfig
-from snake_rl.utils.save_load import save_agent, load_agent_weights
+from snake_rl.utils.save_load import load_agent_weights
+from run_experiments import ALGO_IDS, MAX_STEPS_FACTOR
 
 try:
     from snake_rl.agents.double_dqn import DoubleDQNAgent
@@ -66,15 +66,11 @@ RECORDINGS_DIR = "recordings"
 
 REPRESENTATIONS = {
     "compact": CompactRepresentation,
+    "compact_relative": CompactRelativeRepresentation,
     "local": LocalNeighborhoodRepresentation,
     "extended": ExtendedRepresentation,
 }
 
-ALGO_CONFIGS = {
-    "linear": {"alpha": 0.01, "n_episodes": 10000},
-    "tile":   {"alpha": 0.05, "n_episodes": 10000},
-    "mlp":    {"alpha": 0.001, "n_episodes": 10000},
-}
 
 # Colors
 COLOR_BG = (20, 20, 20)
@@ -108,18 +104,22 @@ def make_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, name=None):
         return LinearSarsaAgent(rep, alpha=0.01, gamma=0.95, seed=42)
 
     elif algo == "tile":
-        # Detect hash table size from saved weights if available
+        # Detect hash table size and number of tilings from saved weights.
+        # n_tilings must match training: the tiling index is part of the hash,
+        # so a mismatch maps states to the wrong weights.
         tile_name = name or weight_name(algo, rep_name)
         npz_path = os.path.join(weights_dir, f"{tile_name}.npz")
         max_size = 65536
+        n_tilings = 8
         if os.path.exists(npz_path):
-            import numpy as np
             data = np.load(npz_path)
             max_size = len(data["w"])
-        return TileCodingSarsaAgent(rep, n_tilings=8, n_tiles_per_dim=4,
+            if "n_tilings" in data.files:
+                n_tilings = int(np.asarray(data["n_tilings"]).ravel()[0])
+        return TileCodingSarsaAgent(rep, n_tilings=n_tilings, n_tiles_per_dim=4,
                                     max_size=max_size, alpha=0.05, gamma=0.95, seed=42)
 
-    elif algo == "mlp":
+    elif algo == "dqn":
         if not HAS_TORCH:
             raise ImportError("PyTorch required for DQN")
         mlp_name = name or weight_name(algo, rep_name)
@@ -133,37 +133,17 @@ def make_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, name=None):
     raise ValueError(f"Unknown algo: {algo}")
 
 
-def weight_name(algo, rep, seed=None, weights_dir=None):
-    """Return the weight file stem for algo/rep, optionally for a specific seed."""
-    seed_suffix = f"_seed{seed}" if seed is not None else ""
-    name = f"{algo}_sarsa__{rep}{seed_suffix}"
-    return name
+def weight_name(algo, rep, seed=0, weights_dir=None):
+    """Return the weight file stem for algo/rep/seed, e.g. double_dqn__compact_seed0."""
+    return f"{ALGO_IDS[algo]}__{rep}_seed{seed}"
 
 
-def train_and_save(algo, rep_name):
-    """Train an agent and save its weights."""
-    print(f"\nTraining {algo} on {rep_name}...")
-    config = ExperimentConfig(
-        algorithm=f"{algo}_sarsa", representation=rep_name,
-        n_episodes=ALGO_CONFIGS[algo]["n_episodes"],
-        grid_size=GRID_SIZE, gamma=0.95,
-        epsilon_start=1.0, epsilon_end=0.01,
-        epsilon_decay_fraction=0.8,
-        alpha=ALGO_CONFIGS[algo]["alpha"],
-    )
-
-    agent = make_agent(algo, rep_name)
-    env = SnakeEnv(grid_size=GRID_SIZE, seed=42)
-
-    if algo == "tile":
-        agent.initialize(env)
-
-    train_sarsa(agent, env, config, print_every=2000)
-    save_agent(agent, weight_name(algo, rep_name), WEIGHTS_DIR)
-    return agent
+def make_env(seed=None) -> SnakeEnv:
+    """Same grid and step limit as training."""
+    return SnakeEnv(grid_size=GRID_SIZE, max_steps_factor=MAX_STEPS_FACTOR, seed=seed)
 
 
-def load_trained_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, seed=None):
+def load_trained_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, seed=0):
     """Load a trained agent from saved weights."""
     name = weight_name(algo, rep_name, seed=seed, weights_dir=weights_dir)
     agent = make_agent(algo, rep_name, weights_dir=weights_dir, name=name)
@@ -235,7 +215,7 @@ def render_frame(surface, env, agent_name="", score_info="", q_vals=None):
 
 
 def record_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=200, fps=10,
-               weights_dir=WEIGHTS_DIR, seed=None):
+               weights_dir=WEIGHTS_DIR, seed=0):
     """Record gameplay as a GIF."""
     if not HAS_PYGAME:
         print("pygame required for recording")
@@ -247,13 +227,13 @@ def record_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=200, fps=10,
     os.makedirs(RECORDINGS_DIR, exist_ok=True)
 
     agent = load_trained_agent(algo, rep_name, weights_dir=weights_dir, seed=seed)
-    env = SnakeEnv(grid_size=GRID_SIZE, seed=999)
+    env = make_env(seed=999)
 
     grid_w = GRID_SIZE * CELL_SIZE
     panel_h = 60
     surface = pygame.Surface((grid_w, grid_w + panel_h))
 
-    algo_label = "double_dqn" if algo == "mlp" else f"{algo}_sarsa"
+    algo_label = ALGO_IDS[algo]
     name = f"{algo_label} + {rep_name}"
     frames = []
 
@@ -292,7 +272,7 @@ def record_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=200, fps=10,
         print(f"Saved GIF ({len(frames)} frames): {filepath}")
 
 
-def watch_live(algo, rep_name, fps=10, weights_dir=WEIGHTS_DIR, seed=None):
+def watch_live(algo, rep_name, fps=10, weights_dir=WEIGHTS_DIR, seed=0):
     """Watch a trained agent play live with Pygame."""
     if not HAS_PYGAME:
         print("pygame required for live playback")
@@ -300,13 +280,13 @@ def watch_live(algo, rep_name, fps=10, weights_dir=WEIGHTS_DIR, seed=None):
 
     pygame.init()
     agent = load_trained_agent(algo, rep_name, weights_dir=weights_dir, seed=seed)
-    env = SnakeEnv(grid_size=GRID_SIZE, seed=int(time.time()) % 10000)
+    env = make_env(seed=int(time.time()) % 10000)
 
     grid_w = GRID_SIZE * CELL_SIZE
     panel_h = 60
     screen = pygame.display.set_mode((grid_w, grid_w + panel_h))
-    algo_label = "double_dqn" if algo == "mlp" else f"{algo}_sarsa"
-    seed_label = f" seed={seed}" if seed is not None else ""
+    algo_label = ALGO_IDS[algo]
+    seed_label = f" seed={seed}"
     pygame.display.set_caption(f"Snake RL — {algo_label} + {rep_name}{seed_label}")
     clock = pygame.time.Clock()
 
@@ -353,84 +333,53 @@ def watch_live(algo, rep_name, fps=10, weights_dir=WEIGHTS_DIR, seed=None):
     pygame.quit()
 
 
-def train_all_and_save():
-    """Train all 9 configurations and save weights."""
-    algos = ["linear", "tile", "mlp"] if HAS_TORCH else ["linear", "tile"]
-    reps = ["compact", "local", "extended"]
-
-    for algo in algos:
-        for rep in reps:
-            try:
-                train_and_save(algo, rep)
-            except Exception as e:
-                print(f"FAILED: {algo} x {rep}: {e}")
-
-
-def record_all():
-    """Record GIFs for all saved agents."""
-    algos = ["linear", "tile", "mlp"] if HAS_TORCH else ["linear", "tile"]
-    reps = ["compact", "local", "extended"]
-
-    for algo in algos:
-        for rep in reps:
-            name = weight_name(algo, rep)
-            weight_file = os.path.join(WEIGHTS_DIR, f"{name}.npz")
-            pt_file = os.path.join(WEIGHTS_DIR, f"{name}.pt")
-            if os.path.exists(weight_file) or os.path.exists(pt_file):
-                try:
-                    print(f"\nRecording {algo} x {rep}...")
-                    record_gif(algo, rep, n_episodes=3, fps=10)
-                except Exception as e:
-                    print(f"FAILED: {algo} x {rep}: {e}")
-            else:
-                print(f"No weights for {algo} x {rep} — skipping")
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Snake RL Gameplay Recording",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 examples:
-  # Watch DQN on compact representation
-  python record_gameplay.py --watch mlp compact
+  # Watch DQN on compact representation (seed 0)
+  python record_gameplay.py --watch dqn compact
 
   # Watch a specific seed
-  python record_gameplay.py --watch mlp compact --seed 3
+  python record_gameplay.py --watch dqn compact --seed 3
 
   # Record a GIF
-  python record_gameplay.py --record --algo mlp --rep compact
+  python record_gameplay.py --record --algo dqn --rep compact
+
+  # Record GIFs for every configuration
+  python record_all_gifs.py
+
+Agents are trained with run_experiments.py.
         """,
     )
-    parser.add_argument("--train", action="store_true",
-                        help="Train all agents and save weights")
     parser.add_argument("--record", action="store_true",
-                        help="Record GIFs for all saved agents")
+                        help="Record a GIF of one agent (needs --algo and --rep)")
     parser.add_argument("--watch", nargs=2, metavar=("ALGO", "REP"),
                         help="Watch a trained agent play live")
     parser.add_argument("--algo", type=str, default=None,
-                        choices=["linear", "tile", "mlp"])
+                        choices=list(ALGO_IDS))
     parser.add_argument("--rep", type=str, default=None,
-                        choices=["compact", "local", "extended"])
+                        choices=list(REPRESENTATIONS))
     parser.add_argument("--fps", type=int, default=10)
     parser.add_argument("--weights-dir", type=str, default=WEIGHTS_DIR,
                         help="Directory containing saved weights (default: weights/)")
-    parser.add_argument("--seed", type=int, default=None,
-                        help="Load weights for a specific seed (e.g., --seed 2)")
+    parser.add_argument("--seed", type=int, default=0,
+                        help="Which seed's weights to load (default: 0)")
     args = parser.parse_args()
 
     wdir = args.weights_dir
 
-    if args.train:
-        train_all_and_save()
-    elif args.watch:
+    if args.watch:
         algo, rep = args.watch
+        if algo not in ALGO_IDS:
+            parser.error(f"ALGO must be one of {list(ALGO_IDS)}")
         watch_live(algo, rep, fps=args.fps, weights_dir=wdir, seed=args.seed)
     elif args.record:
-        if args.algo and args.rep:
-            record_gif(args.algo, args.rep, fps=args.fps, weights_dir=wdir, seed=args.seed)
-        else:
-            record_all()
+        if not (args.algo and args.rep):
+            parser.error("--record needs --algo and --rep (use record_all_gifs.py for all agents)")
+        record_gif(args.algo, args.rep, fps=args.fps, weights_dir=wdir, seed=args.seed)
     else:
         parser.print_help()
 

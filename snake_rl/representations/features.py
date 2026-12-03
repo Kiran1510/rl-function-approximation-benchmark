@@ -4,9 +4,11 @@ State representation extractors for the Snake environment.
 Each extractor converts the raw observation dict from SnakeEnv into a
 numerical feature vector. The three representations increase in complexity:
 
-1. CompactRepresentation  (~11 features) — binary danger/direction/food signals
-2. LocalNeighborhoodRepresentation (~100+ features) — 5x5 grid window + metadata
-3. ExtendedRepresentation (~150+ features) — local window + continuous distances
+1.  CompactRepresentation (11 features) — binary danger/direction/food signals
+1b. CompactRelativeRepresentation (11 features) — Compact with food direction
+    in the heading frame (diagnostic for the absolute-vs-relative frame)
+2.  LocalNeighborhoodRepresentation (109 features) — 5x5 grid window + metadata
+3.  ExtendedRepresentation (126 features) — local window + continuous distances
 
 All extractors expose:
     - get_state_features(obs) -> np.ndarray  (state-only, for neural net)
@@ -158,6 +160,53 @@ class CompactRepresentation(BaseRepresentation):
             food_up, food_down, food_left, food_right,
         ], dtype=np.float32)
 
+        return features
+
+
+# ============================================================
+# Representation 1b: Compact, heading-relative food (11 dimensions)
+# ============================================================
+
+class CompactRelativeRepresentation(CompactRepresentation):
+    """
+    Compact features with the food direction expressed in the heading frame.
+
+    Identical to CompactRepresentation except for the last 4 features:
+
+        - danger_straight, danger_left, danger_right  (3 binary, as Compact)
+        - direction: up, down, left, right             (4 binary, as Compact)
+        - food: ahead, behind, left, right             (4 binary, relative
+          to the current heading; can have 2 active)
+
+    Compact gives food direction in the absolute grid frame (up/down/left/
+    right) while actions are relative to the heading (STRAIGHT/LEFT/RIGHT).
+    Mapping one to the other needs a heading x food interaction, which a
+    linear model with one-hot action stacking cannot represent. This variant
+    holds everything else fixed (same 11 dimensions, same information: the
+    absolute food direction is recoverable from heading + relative food) and
+    changes only the frame of the food features, so any difference from
+    Compact isolates the effect of that frame.
+    """
+
+    def get_state_features(self, obs: dict) -> np.ndarray:
+        features = super().get_state_features(obs)
+
+        head_x, head_y = obs["snake"][0]
+        food_x, food_y = obs["food"]
+        dx, dy = obs["direction"]
+        vx, vy = food_x - head_x, food_y - head_y
+
+        # Projection of the head->food vector onto the heading and onto the
+        # heading's left (left of (dx, dy) is (dy, -dx), as in _turn_left).
+        ahead = vx * dx + vy * dy
+        left = vx * dy - vy * dx
+
+        features[7:11] = (
+            1.0 if ahead > 0 else 0.0,   # food ahead
+            1.0 if ahead < 0 else 0.0,   # food behind
+            1.0 if left > 0 else 0.0,    # food to the left
+            1.0 if left < 0 else 0.0,    # food to the right
+        )
         return features
 
 
@@ -440,6 +489,7 @@ class ExtendedRepresentation(BaseRepresentation):
 
 REPRESENTATIONS = {
     "compact": CompactRepresentation,
+    "compact_relative": CompactRelativeRepresentation,
     "local": LocalNeighborhoodRepresentation,
     "extended": ExtendedRepresentation,
     "extended_interactions": lambda n_actions=3: ExtendedRepresentation(
@@ -455,7 +505,8 @@ def get_representation(name: str, **kwargs) -> BaseRepresentation:
     Parameters
     ----------
     name : str
-        One of 'compact', 'local', 'extended', 'extended_interactions'.
+        One of 'compact', 'compact_relative', 'local', 'extended',
+        'extended_interactions'.
 
     Returns
     -------

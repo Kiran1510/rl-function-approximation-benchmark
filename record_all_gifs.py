@@ -1,9 +1,9 @@
 """
-Record GIFs for all 9 configurations (3 algorithms × 3 representations).
+Record GIFs for all configurations (3 algorithms × 4 representations).
 
 Usage:
     python record_all_gifs.py
-    python record_all_gifs.py --algo mlp
+    python record_all_gifs.py --algo dqn
     python record_all_gifs.py --rep compact
 """
 
@@ -27,9 +27,9 @@ except ImportError:
     print("ERROR: Pillow required. pip install Pillow")
     sys.exit(1)
 
-from snake_rl.env.snake_env import SnakeEnv
 from snake_rl.utils.save_load import load_agent_weights
-from record_gameplay import render_frame, make_agent, weight_name
+from record_gameplay import render_frame, make_agent, weight_name, make_env, REPRESENTATIONS
+from run_experiments import ALGO_IDS
 
 try:
     from snake_rl.agents.double_dqn import DoubleDQNAgent
@@ -47,7 +47,7 @@ RECORDINGS_DIR = "recordings"
 def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, seed=0):
     """Record a GIF for one agent configuration."""
     name = weight_name(algo, rep_name, seed=seed)
-    ext = ".pt" if algo == "mlp" else ".npz"
+    ext = ".pt" if algo == "dqn" else ".npz"
     weight_file = os.path.join(WEIGHTS_DIR, f"{name}{ext}")
 
     if not os.path.exists(weight_file):
@@ -63,7 +63,7 @@ def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, s
         return False
 
     os.makedirs(RECORDINGS_DIR, exist_ok=True)
-    env = SnakeEnv(grid_size=GRID_SIZE, max_steps_factor=3, seed=999)
+    env = make_env(seed=999)
 
     grid_w = GRID_SIZE * CELL_SIZE
     panel_h = 60
@@ -72,7 +72,7 @@ def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, s
     pygame.font.init()
     surface = pygame.Surface((grid_w, grid_w + panel_h))
 
-    algo_label = "double_dqn" if algo == "mlp" else f"{algo}_sarsa"
+    algo_label = ALGO_IDS[algo]
     label = f"{algo_label} + {rep_name}"
     frames = []
 
@@ -110,17 +110,17 @@ def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, s
 def main():
     parser = argparse.ArgumentParser(description="Record GIFs for all trained agents")
     parser.add_argument("--algo", type=str, default=None,
-                        choices=["linear", "tile", "mlp"])
+                        choices=list(ALGO_IDS))
     parser.add_argument("--rep", type=str, default=None,
-                        choices=["compact", "local", "extended"])
+                        choices=list(REPRESENTATIONS))
     parser.add_argument("--seed", type=int, default=0,
                         help="Which seed's weights to load (default: 0)")
     args = parser.parse_args()
 
     algos = [args.algo] if args.algo else (
-        ["linear", "tile", "mlp"] if HAS_TORCH else ["linear", "tile"]
+        list(ALGO_IDS) if HAS_TORCH else ["linear", "tile"]
     )
-    reps = [args.rep] if args.rep else ["compact", "local", "extended"]
+    reps = [args.rep] if args.rep else list(REPRESENTATIONS)
 
     saved = 0
     skipped = 0
