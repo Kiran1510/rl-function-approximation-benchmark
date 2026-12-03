@@ -5,7 +5,7 @@
 
 Kiran Sairam Bethi Balagangadaran (NEU ID: 002031062)
 
-**[Read the full paper (PDF)](RL_Project_Paper/RL_Project_Paper_Reworked.pdf)**
+**Paper:** LaTeX source in [`paper/main.tex`](paper/main.tex). The PDF is rebuilt after the experiments are re-run (see [Building the paper](#building-the-paper)).
 
 ---
 
@@ -19,17 +19,11 @@ The central research question:
 
 The project compares **three function approximation approaches** — linear function approximation with hand-crafted features, tile coding, and a Double DQN neural network with experience replay — across **three state representations** of increasing complexity, plus a diagnostic fourth (Compact with heading-relative food) that isolates the effect of the food-feature frame. The linear and tile coding agents use on-policy semi-gradient SARSA; the neural network uses off-policy Double DQN with a target network to handle the instability of nonlinear function approximation.
 
-> **Confounds.** The function approximator is *not* the only thing that differs between the agents. Compared with the two SARSA agents, the Double DQN agent also gets an off-policy (Q-learning) target, experience replay, a target network, Adam and a Huber loss. All agents now train on the same unshaped environment reward. The results reported below predate this change: in those runs the DQN alone also received distance-based reward shaping. Differences between the DQN and the SARSA agents cannot be attributed to the function approximator alone.
+> **Confounds.** The function approximator is *not* the only thing that differs between the agents. Compared with the two SARSA agents, the Double DQN agent also gets an off-policy (Q-learning) target, experience replay, a target network, Adam and a Huber loss. All agents now train on the same unshaped environment reward. (In the previous protocol, archived under [Results](#results), the DQN alone also received distance-based reward shaping.) Differences between the DQN and the SARSA agents cannot be attributed to the function approximator alone.
 
 ### Why This Matters
 
 Most Snake RL work we found uses off-policy DQN with a single state representation, and we are not aware of prior work that compares function approximation methods across multiple representations in a common framework. The design is motivated by the deadly triad (Sutton & Barto, 2018) and by the convergence results for linear TD *prediction* (Tsitsiklis & Van Roy, 1997). Those results do not extend to control with an ε-greedy policy (see [Why On-Policy SARSA](#why-on-policy-sarsa)).
-
-### The best agent in action
-
-![Double DQN + Extended representation](recordings/double_dqn__extended.gif)
-
-*Double DQN with experience replay on the Extended (126d) representation — the strongest configuration (mean score 29.05 over the final 1,000 training episodes at ε = 0.01; best single training episode 66).*
 
 ---
 
@@ -68,21 +62,30 @@ rl-function-approximation-benchmark/
 │   ├── test_linear_sarsa.py        # 25 linear FA SARSA + training loop tests
 │   ├── test_tile_sarsa.py          # 21 tile coding SARSA tests
 │   └── test_double_dqn.py          # 20 Double DQN tests (requires PyTorch)
-├── RL_Project_Paper/               # AAAI-style LaTeX paper (with figures and bib)
-├── results/                        # Per-episode results, one gzipped JSON per algo×rep (committed); run.log is not
-├── weights/                        # Saved agent weights, one per seed: <algo>__<rep>_seed<N>.npz / .pt
-├── figures/                        # Generated plots from `generate_plots.py`
-├── recordings/                     # Saved gameplay GIFs from `record_*.py` (see note under Results)
-├── run_experiments.py              # Main experiment runner (3 algos × 4 reps × 5 seeds, parallel with --jobs)
-├── run_tabular_demo.py             # Tabular Q-learning demo (motivates function approximation)
-├── evaluate.py                     # Evaluate baselines + saved weights under the training env (1,200-step limit)
-├── generate_plots.py               # Generates all plots from `results/`
-├── record_gameplay.py              # Watch one trained agent live, or record its GIF
-├── record_all_gifs.py              # Record gameplay GIFs for every saved agent
-├── revised_project_proposal.tex    # LaTeX project proposal
+├── scripts/                        # Entry points (run from anywhere; paths resolve to the repo root)
+│   ├── run_experiments.py          # Main experiment runner (3 algos × 4 reps × 5 seeds, parallel with --jobs)
+│   ├── evaluate.py                 # Evaluate baselines + saved weights under the training env (1,200-step limit)
+│   ├── generate_plots.py           # results/ → figures/
+│   ├── record_all_gifs.py          # weights/ → recordings/ (one GIF per configuration, seed 0)
+│   ├── record_gameplay.py          # Watch one trained agent live, or record its GIF
+│   └── run_tabular_demo.py         # Tabular Q-learning demo (motivates function approximation)
+├── paper/                          # AAAI-style LaTeX paper
+│   ├── main.tex                    # Paper source (figures are read from ../figures/)
+│   ├── references.bib
+│   ├── aaai.sty, aaai.bst          # AAAI style files
+│   └── proposal.tex                # Original project proposal
 ├── requirements.txt                # Python dependencies
 ├── .gitignore
 └── README.md
+```
+
+Generated by the scripts (not present until you run them):
+
+```
+├── results/      # One gzipped JSON of per-episode logs per algo×rep (meant to be committed); run logs are ignored
+├── weights/      # One checkpoint per seed: <algo>__<rep>_seed<N>.npz (linear, tile) / .pt (Double DQN)
+├── figures/      # Plots from scripts/generate_plots.py (also used by the paper)
+└── recordings/   # GIFs from scripts/record_all_gifs.py
 ```
 
 ---
@@ -125,7 +128,7 @@ The action space uses **relative actions** (straight/left/right) rather than abs
 #### Key Design Decisions
 
 - **Relative actions over absolute:** Reduces action space from 4 to 3 and eliminates invalid actions (reversing). Direction resolution uses vector rotation (`_turn_left`, `_turn_right`).
-- **Max step truncation:** Episodes are capped at `max_steps_factor × grid_size²` to prevent infinite loops where the agent avoids food indefinitely. Truncated episodes set `truncated=True` (distinct from `terminated=True` for deaths). The training loop bootstraps on truncation and drops the bootstrap only on `terminated`. **Note:** the results and weights in this repo were produced *before* this was fixed, when truncation was passed to the agents as terminal.
+- **Max step truncation:** Episodes are capped at `max_steps_factor × grid_size²` to prevent infinite loops where the agent avoids food indefinitely. Truncated episodes set `truncated=True` (distinct from `terminated=True` for deaths). The training loop bootstraps on truncation and drops the bootstrap only on `terminated`. (The previous protocol's results, archived under [Results](#results), were produced before this fix, when truncation was passed to the agents as terminal.)
 - **Food placement:** Food spawns uniformly at random on empty cells. When the snake fills the entire grid, food is placed at an impossible location.
 - **Configurable rewards:** `reward_food`, `reward_death`, and `reward_step` are constructor parameters for reward shaping experiments.
 - **Reproducibility:** Full seeding support via `numpy.random.default_rng`. Same seed + same actions = identical trajectory.
@@ -297,7 +300,7 @@ q_vals = agent.q_values(obs)        # Q-values for all 3 actions
 
 #### What the Weights Learn
 
-The shipped compact-representation weights (`weights/linear_sarsa__compact_seed0.npz`, 20,000 episodes, α=0.01) show a clear pattern. The danger signals dominate:
+In the previous protocol's run (seed 0 of the compact-representation weights, 20,000 episodes, α=0.01; in git history at commit `2275eb9`) the learned weights show a clear pattern. The danger signals dominate:
 
 | Feature | STRAIGHT weight | LEFT weight | RIGHT weight |
 |---|---|---|---|
@@ -309,7 +312,7 @@ All five seeds show the same pattern, with diagonal weights between −7.6 and �
 
 #### Known Limitation
 
-The linear agents fall into **deterministic action loops** under a greedy policy (ε=0). When the shipped linear weights are re-evaluated greedily on the 1,200-step environment, 97–100% of episodes end by hitting the step limit rather than by dying. With a −0.1 step penalty and γ=0.95, looping (value ≈ −2) beats dying (−10), so looping is the best this model class can find when it cannot represent food-seeking.
+The linear agents fall into **deterministic action loops** under a greedy policy (ε=0). When the previous run's linear weights were re-evaluated greedily on the 1,200-step environment, 97–100% of episodes end by hitting the step limit rather than by dying. With a −0.1 step penalty and γ=0.95, looping (value ≈ −2) beats dying (−10), so looping is the best this model class can find when it cannot represent food-seeking.
 
 ### Algorithm 2: Tile Coding SARSA (`snake_rl/agents/tile_sarsa.py`)
 
@@ -344,7 +347,7 @@ agent.initialize(env)
 #### Key Design Decisions
 
 - **Alpha divided by n_tilings:** Following the standard convention (Sutton & Barto, 2018, §9.5.4), the learning rate is internally divided by the number of tilings. The user-facing `alpha` parameter is the "effective" rate.
-- **Hash-based indexing:** Naive tile coding on 109+ dimensions would require astronomically large index tables. The hash function compresses this to a fixed-size table (default 262,144). Collisions are **not** rare at higher dimensions: after 20,000 training episodes the shipped tables are about 2% full (compact), about 47% full (local) and about 91% full (extended). At 91% occupancy most new tiles collide.
+- **Hash-based indexing:** Naive tile coding on 109+ dimensions would require astronomically large index tables. The hash function compresses this to a fixed-size table (default 262,144). Collisions are **not** rare at higher dimensions: after 20,000 training episodes in the previous protocol's run, the tables were about 2% full (compact), about 47% full (local) and about 91% full (extended). At 91% occupancy most new tiles collide.
 - **One joint tiling over all dimensions, with uniform offsets:** Every tiling covers all input dimensions at once, and tiling *t* shifts every dimension by the same amount, *t* / (n_tilings × n_tiles_per_dim). That is the diagonal-offset pattern Sutton & Barto (§9.5.4) advise against; they recommend asymmetric offsets.
 - **Consequence for binary features:** Inputs are normalized to about [0.01, 0.99], and the largest offset is 7/32 ≈ 0.22. That never moves a 0 or a 1 across a tile boundary, so **for the compact and local representations (all-binary) every tiling produces identical tile coordinates**. The tilings are redundant copies and there is no generalization between distinct feature vectors. Tile coding on these representations is equivalent to a hashed **tabular** lookup over the exact feature vector, with step size α = 0.05 per entry. Only the extended representation, which has continuous features, gets tilings that differ (in about 7 of 126 dimensions on average).
 - **Feature normalization:** The `TileCodingRepresentation` wrapper normalizes all input features to [0, 1] before tiling. Ranges are estimated during `agent.initialize(env)` from 1,000 short random rollouts (up to 10 steps each from the start state). Those states are all near the centre with a length-3 snake, so several extended features get far too narrow a range and saturate in real play. Body distance is sampled only over [0, 0.05] (saturates beyond 1 cell), and normalized length only over [0.0075, 0.01] (saturates once the snake is longer than 4).
@@ -381,7 +384,7 @@ target = R + γ · Q_target(S', argmax_a Q_online(S', a))
 - **Huber loss (smooth L1):** Replaces MSE. Quadratic for small TD errors, linear for large ones — prevents early noisy TD spikes from dominating gradients.
 - **Gradient clipping:** `max_norm=5.0`.
 - **Adam optimizer:** Learning rate 0.001.
-- **No reward shaping:** The DQN trains on the same environment reward as the SARSA agents (+10 food, −10 death, −0.1 per step). **The reported results and shipped DQN weights predate this.** They were trained with a distance-based shaping bonus, `0.5 × (prev_dist − curr_dist)` per step (skipped on the eat and death steps), applied to the DQN only. That bonus was not strictly potential-based (it omitted γ and skipped steps), so Ng et al.'s (1999) policy-invariance guarantee did not apply. It was removed to keep the comparison clean.
+- **No reward shaping:** The DQN trains on the same environment reward as the SARSA agents (+10 food, −10 death, −0.1 per step). The previous protocol's DQN runs (archived under [Results](#results)) were trained with a distance-based shaping bonus, `0.5 × (prev_dist − curr_dist)` per step (skipped on the eat and death steps), applied to the DQN only. That bonus was not strictly potential-based (it omitted γ and skipped steps), so Ng et al.'s (1999) policy-invariance guarantee did not apply. It was removed to keep the comparison clean.
 
 ```python
 from snake_rl.agents.double_dqn import DoubleDQNAgent
@@ -439,7 +442,7 @@ A generic SARSA-style training loop shared by all three algorithms. It handles t
 5. If the step limit was hit (truncated): end episode (the update in step 4 still bootstrapped); else go to 2
 ```
 
-> Truncation bootstraps; only death drops the bootstrap term (Pardo et al., 2018). The reported results and shipped weights predate this fix, when truncation was treated as terminal.
+> Truncation bootstraps; only death drops the bootstrap term (Pardo et al., 2018). The previous protocol's results (archived under [Results](#results)) predate this fix, when truncation was treated as terminal.
 
 The key difference from Q-learning: step 4 selects A' using the *current policy* (including exploration), not the greedy action. This makes SARSA on-policy — it learns the value of the policy it's actually following.
 
@@ -489,7 +492,7 @@ perf = result.final_performance(last_n=1000)
 print(f"Mean final score: {perf['mean_score']:.2f} ± {perf['std_score']:.2f}")
 ```
 
-Note: `run_experiment` builds a plain `SnakeEnv` (400-step limit, no shaping). The reported results come from `run_experiments.py`, which uses a 1,200-step limit.
+Note: `run_experiment` builds a plain `SnakeEnv` (400-step limit, no shaping). The reported results come from `scripts/run_experiments.py`, which uses a 1,200-step limit.
 
 ### Agent End-of-Episode Hook
 
@@ -518,11 +521,24 @@ The step limit matters a lot for the greedy heuristic, so results are shown unde
 | Random | 1,200 | 0.15 | 0.38 | 2 | 66.2 | Wall 89%, self 11% |
 | Greedy Heuristic | **1,200 (as in experiments)** | **27.32** | 10.84 | 70 | 413.8 | Self-collision 97%, wall 2.5%, step limit 0.5% |
 
-Under the 400-step limit, almost half of the greedy heuristic's episodes are cut off while it is still alive, which caps its score. The 1,200-step rows were measured with env seed 0 and can be reproduced with `python evaluate.py --baselines-only --episodes 200`.
+Under the 400-step limit, almost half of the greedy heuristic's episodes are cut off while it is still alive, which caps its score. The 1,200-step rows were measured with env seed 0 and can be reproduced with `python scripts/evaluate.py --baselines-only --episodes 200`.
 
 ---
 
 ## Results
+
+> **Pending re-run.** The experimental protocol has changed since the last results were produced:
+> - reward shaping removed (it was applied to the Double DQN only)
+> - time-limit truncation now bootstraps instead of being treated as death
+> - the diagnostic Compact-relative representation added
+> - the DQN identifier renamed to `double_dqn`
+>
+> The previous protocol's results therefore no longer describe this code. Its weights, figures, recordings and paper PDF have been removed from the working tree (they remain in git history, commit `2275eb9`). Re-run the matrix with the steps in [Running the Experiments](#running-the-experiments); this section, the figures and the paper will be updated from the new results.
+
+<details>
+<summary>Previous protocol's results (for reference only; superseded)</summary>
+
+These were produced with DQN-only reward shaping and with truncation treated as terminal, on the original 3×3 matrix.
 
 Full experimental matrix: 20,000 episodes × 5 random seeds, 20×20 grid, 1,200-step limit. Each cell is the mean score over the **final 1,000 training episodes** (ε = 0.01, not a separate greedy evaluation), averaged across seeds, ± the population std (`ddof=0`) of the 5 per-seed means. With n = 5 these std values are rough; they are not confidence intervals.
 
@@ -533,9 +549,9 @@ Full experimental matrix: 20,000 episodes × 5 random seeds, 20×20 grid, 1,200-
 | **Double DQN** | 24.26 ± 0.39 | 22.51 ± 0.38 | **29.05 ± 0.32** |
 | *Greedy heuristic (no learning, 1,200-step limit)* | *27.32* | *27.32* | *27.32* |
 
-#### Re-evaluation of the shipped weights
+#### Re-evaluation of that protocol's weights
 
-The per-episode result files (`results/*.json`) are gitignored and not in the repo, so the table above cannot be regenerated from what is committed. Re-evaluating the shipped `weights/` (40 episodes per seed, 1,200-step limit) gives the numbers below. To re-run, use `python evaluate.py --episodes 40` (greedy) and add `--epsilon 0.01`; the agents' random seeds differ from the original evaluation, so expect small differences.
+That run's per-episode result files were never committed, so the table above cannot be regenerated. Re-evaluating that run's weights (40 episodes per seed, 1,200-step limit) gives the numbers below. Those weights are in git history (commit `2275eb9`).
 
 | | Compact | Local | Extended |
 |---|---|---|---|
@@ -543,19 +559,7 @@ The per-episode result files (`results/*.json`) are gitignored and not in the re
 | Tile Coding, ε=0.01 / greedy | 23.10 / 26.72 | 3.17 / 3.27 | 1.30 / 1.17 |
 | Double DQN, ε=0.01 / greedy | 23.28 / 29.23 | 22.87 / 25.76 | 29.39 / 33.05 |
 
-The tile and DQN rows agree with the table. **The linear row does not.** In particular, linear × extended scores 0.25 from the shipped weights, against 3.90 in the table. Either the shipped linear weights come from a different run, or the linear policy kept oscillating late in training (the table's ±0.98 across seeds suggests it was unstable). Treat the linear numbers, and especially 3.90, as unconfirmed.
-
-> **Recordings:** `tile_sarsa__local.gif` and `tile_sarsa__extended.gif` were re-recorded after fixing a loader bug that rebuilt tile agents with 8 tilings instead of the 4 they were trained with (which halved the extended agent's score). All GIFs now show the trained seed-0 policies.
-
-### Visual Summary
-
-![Performance heatmap across algorithms × representations](figures/heatmap.png)
-
-*Heatmap of mean final scores. Double DQN has the highest score on every representation; tile coding is competitive only on compact features.*
-
-![Learning curves grouped by representation](figures/comparison_by_representation.png)
-
-*Per-representation learning curves over 20,000 episodes (5 seeds, ±1 std bands).*
+The tile and DQN rows agree with the table. **The linear row does not.** In particular, linear × extended scores 0.25 from that run's weights, against 3.90 in the table. Either those linear weights came from a different run, or the linear policy kept oscillating late in training (the table's ±0.98 across seeds suggests it was unstable). Treat the linear numbers, and especially 3.90, as unconfirmed.
 
 ### Key Findings
 
@@ -572,9 +576,11 @@ Collisions are therefore a secondary cause, and the main cause is lack of genera
 
 **Seed-to-seed variance.** The DQN's std across seeds is ±0.39 / ±0.38 / ±0.32. With 5 seeds these differences are well within sampling noise, so no trend in variance can be claimed.
 
-**Linear FA fails because the features are in the wrong frame, not because linear FA can't learn.** The compact food features are absolute while actions are relative to the heading, and a per-action linear model cannot represent the heading × food interaction needed to connect them (see [Representation 1](#representation-1-compact-features-11-dimensions)). The local and extended representations share the same absolute-frame food features. Extended's reported advantage (3.90 vs 0.80) was **not** caused by interaction terms, because those are disabled in the experiments, and it does not reproduce from the shipped weights (0.25). The [Compact-relative](#representation-1b-compact-heading-relative-food-11-dimensions) representation tests this directly by changing only the food frame. A preliminary 2-seed, 3,000-episode check took linear SARSA from 0.65 to 20.4; full 5-seed, 20,000-episode results are pending a re-run.
+**Linear FA fails because the features are in the wrong frame, not because linear FA can't learn.** The compact food features are absolute while actions are relative to the heading, and a per-action linear model cannot represent the heading × food interaction needed to connect them (see [Representation 1](#representation-1-compact-features-11-dimensions)). The local and extended representations share the same absolute-frame food features. Extended's reported advantage (3.90 vs 0.80) was **not** caused by interaction terms, because those are disabled in the experiments, and it does not reproduce from that run's weights (0.25). The [Compact-relative](#representation-1b-compact-heading-relative-food-11-dimensions) representation tests this directly by changing only the food frame. A preliminary 2-seed, 3,000-episode check took linear SARSA from 0.65 to 20.4; full 5-seed, 20,000-episode results are pending a re-run.
 
 **Linear FA learns danger avoidance reliably.** The learned weights for "danger in this action's direction" are about −7.6 to −8.0 across seeds, so the agent strongly avoids collisions. Food-direction weights do not produce food-seeking, and under greedy evaluation (ε=0) the policy loops until the step limit in 97–100% of episodes on all three representations.
+
+</details>
 
 ---
 
@@ -624,7 +630,7 @@ Six plot functions, all save to file and return the matplotlib figure:
 
 ## Experimental Setup
 
-Full 3×4 matrix: 20,000 episodes × 5 random seeds × 12 configurations (Compact-relative added as a diagnostic; the results reported above cover only the original 3×3), 20×20 grid, 1,200-step limit (`max_steps_factor=3`), γ = 0.95, ε decayed linearly from 1.0 to 0.01 over the first 80% of episodes. No reward shaping is used for any agent. (The results reported above were produced before shaping was removed, when it was applied to the Double DQN runs only; they will change once re-run.) Also included: baselines (random, greedy heuristic) and a tabular Q-learning demonstration (10×10 grid, 100-step limit, 3,000 episodes) showing where tabular methods break down.
+Full 3×4 matrix: 20,000 episodes × 5 random seeds × 12 configurations (Compact-relative added as a diagnostic), 20×20 grid, 1,200-step limit (`max_steps_factor=3`), γ = 0.95, ε decayed linearly from 1.0 to 0.01 over the first 80% of episodes. No reward shaping is used for any agent. Also included: baselines (random, greedy heuristic) and a tabular Q-learning demonstration (10×10 grid, 100-step limit, 3,000 episodes) showing where tabular methods break down.
 
 | | Compact (11d) | Compact-relative (11d) | Local (109d) | Extended (126d) |
 |---|---|---|---|---|
@@ -704,26 +710,36 @@ print(f'Final avg score: {sum(logger.scores[-500:])/500:.2f}')
 # --parallel runs every (configuration, seed) pair as its own task, one worker
 # per CPU core (or set the count with --jobs N). Each worker is limited to one
 # BLAS/PyTorch thread.
-python run_experiments.py --parallel
+python scripts/run_experiments.py --parallel
 
 # One configuration, or a short smoke test
-python run_experiments.py --algo dqn --rep compact --jobs 5
-python run_experiments.py --quick --parallel        # 2,000 episodes, 2 seeds
+python scripts/run_experiments.py --algo dqn --rep compact --jobs 5
+python scripts/run_experiments.py --quick --parallel        # 2,000 episodes, 2 seeds
 
 # Resume after an interruption: configurations with a results file are skipped
-python run_experiments.py --parallel --resume
+python scripts/run_experiments.py --parallel --resume
 ```
 
-Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`. Each configuration writes `results/<algo>__<rep>.json.gz` once all its seeds finish, plus one weight file per seed in `weights/` (`linear_sarsa`, `tile_sarsa` and `double_dqn` prefixes). The full run is CPU-bound and long (several hours on a 10-core laptop). On macOS, `caffeinate -i python run_experiments.py --parallel` stops the machine from sleeping. A GPU does not help: the network is small, and each update waits on one step of the Python environment.
+Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`. Each configuration writes `results/<algorithm>__<rep>.json.gz` (e.g. `double_dqn__compact.json.gz`) once all its seeds finish, plus one weight file per seed in `weights/`. Progress lines go to stdout; to keep a log, redirect it, e.g. `> results/run.log 2>&1` (logs in `results/` are gitignored). The full run is CPU-bound and long (several hours on a 10-core laptop). On macOS, `caffeinate -i python scripts/run_experiments.py --parallel` stops the machine from sleeping. A GPU does not help: the network is small, and each update waits on one step of the Python environment.
 
 After a run:
 
 ```bash
-python generate_plots.py               # figures/ from results/
-python evaluate.py                     # greedy evaluation of baselines + saved agents
-python evaluate.py --epsilon 0.01      # same, at the training-time ε
-python record_all_gifs.py              # recordings/ from weights/ (seed 0)
-python record_gameplay.py --watch dqn extended --seed 2   # watch one agent live
+python scripts/generate_plots.py               # figures/ from results/
+python scripts/evaluate.py                     # greedy evaluation of baselines + saved agents
+python scripts/evaluate.py --epsilon 0.01      # same, at the training-time ε
+python scripts/record_all_gifs.py              # recordings/ from weights/ (seed 0)
+python scripts/record_gameplay.py --watch dqn extended --seed 2   # watch one agent live
+```
+
+### Building the paper
+
+The paper reads its figures directly from `figures/`, so generate the plots first. You need a LaTeX distribution (e.g. MacTeX or BasicTeX); `tectonic main.tex` also works.
+
+```bash
+python scripts/generate_plots.py
+cd paper
+pdflatex main && bibtex main && pdflatex main && pdflatex main   # → paper/main.pdf
 ```
 
 ---
@@ -764,7 +780,7 @@ All tests run under both **pytest** (`pytest tests/ -v`) and the **standalone ru
 - Tesauro, G. (1995). Temporal difference learning and TD-Gammon. *Communications of the ACM*, 38(3), 58–68.
 - Ng, A. Y., Harada, D. & Russell, S. (1999). Policy invariance under reward transformations: Theory and application to reward shaping. *ICML*.
 
-The paper's bibliography is in `RL_Project_Paper/references.bib`. The earlier proposal (`revised_project_proposal.tex`) has a 25-item reference list.
+The paper's bibliography is in `paper/references.bib`. The original proposal (`paper/proposal.tex`) has a 25-item reference list.
 
 ---
 

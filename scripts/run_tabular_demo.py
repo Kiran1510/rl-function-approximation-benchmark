@@ -6,7 +6,7 @@ on richer representations due to state space explosion. This motivates
 the need for function approximation.
 
 Usage:
-    python run_tabular_demo.py
+    python scripts/run_tabular_demo.py
 """
 
 import numpy as np
@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from snake_rl.env.snake_env import SnakeEnv
 from snake_rl.representations.features import (
     CompactRepresentation,

@@ -2,16 +2,17 @@
 Record GIFs for all configurations (3 algorithms × 4 representations).
 
 Usage:
-    python record_all_gifs.py
-    python record_all_gifs.py --algo dqn
-    python record_all_gifs.py --rep compact
+    python scripts/record_all_gifs.py
+    python scripts/record_all_gifs.py --algo dqn
+    python scripts/record_all_gifs.py --rep compact
 """
 
 import sys
 import os
 import argparse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 try:
     import pygame
@@ -40,8 +41,8 @@ except ImportError:
 
 GRID_SIZE = 20
 CELL_SIZE = 30
-WEIGHTS_DIR = "weights"
-RECORDINGS_DIR = "recordings"
+WEIGHTS_DIR = os.path.join(ROOT, "weights")
+RECORDINGS_DIR = os.path.join(ROOT, "recordings")
 
 
 def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, seed=0):

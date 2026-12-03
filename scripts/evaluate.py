@@ -2,14 +2,14 @@
 Evaluate baselines and saved agents under the same environment used for training.
 
 Uses the grid size and step limit from run_experiments.py (20x20, 1,200 steps),
-so learned agents and baselines are compared on equal terms. Reward shaping is
-irrelevant here: scores count food eaten.
+so learned agents and baselines are compared on equal terms. Scores count food
+eaten.
 
 Usage:
-    python evaluate.py                           # baselines + all saved agents, greedy
-    python evaluate.py --epsilon 0.01            # match the training-time metric
-    python evaluate.py --episodes 200 --baselines-only
-    python evaluate.py --algo tile --rep local
+    python scripts/evaluate.py                           # baselines + all saved agents, greedy
+    python scripts/evaluate.py --epsilon 0.01            # match the training-time metric
+    python scripts/evaluate.py --episodes 200 --baselines-only
+    python scripts/evaluate.py --algo tile --rep local
 """
 
 import argparse
@@ -18,7 +18,7 @@ import io
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 
@@ -45,14 +45,15 @@ def make_env(seed: int) -> SnakeEnv:
     return SnakeEnv(grid_size=GRID_SIZE, max_steps_factor=MAX_STEPS_FACTOR, seed=seed)
 
 
-def load_agent(algo: str, rep_name: str, seed: int, epsilon: float):
+def load_agent(algo: str, rep_name: str, seed: int, epsilon: float,
+               weights_dir: str = WEIGHTS_DIR):
     """Rebuild an agent with its training configuration and load its weights."""
     rep = REPRESENTATIONS[rep_name]()
     name = weight_name(algo, rep_name, seed)
     if algo == "linear":
         agent = LinearSarsaAgent(rep, seed=seed)
     elif algo == "tile":
-        data = np.load(os.path.join(WEIGHTS_DIR, f"{name}.npz"))
+        data = np.load(os.path.join(weights_dir, f"{name}.npz"))
         agent = TileCodingSarsaAgent(
             rep,
             n_tilings=int(np.asarray(data["n_tilings"]).ravel()[0]),
@@ -63,19 +64,19 @@ def load_agent(algo: str, rep_name: str, seed: int, epsilon: float):
         if not HAS_TORCH:
             raise ImportError("PyTorch required for Double DQN")
         import torch
-        ckpt = torch.load(os.path.join(WEIGHTS_DIR, f"{name}.pt"), weights_only=False)
+        ckpt = torch.load(os.path.join(weights_dir, f"{name}.pt"), weights_only=False)
         agent = DoubleDQNAgent(rep, hidden_dims=tuple(ckpt["hidden_dims"]), seed=seed)
     else:
         raise ValueError(f"Unknown algo: {algo}")
     with contextlib.redirect_stdout(io.StringIO()):
-        load_agent_weights(agent, name, WEIGHTS_DIR)
+        load_agent_weights(agent, name, weights_dir)
     agent.epsilon = epsilon
     return agent
 
 
-def weight_exists(algo: str, rep_name: str, seed: int) -> bool:
+def weight_exists(algo: str, rep_name: str, seed: int, weights_dir: str = WEIGHTS_DIR) -> bool:
     ext = ".pt" if algo == "dqn" else ".npz"
-    return os.path.exists(os.path.join(WEIGHTS_DIR, f"{weight_name(algo, rep_name, seed)}{ext}"))
+    return os.path.exists(os.path.join(weights_dir, f"{weight_name(algo, rep_name, seed)}{ext}"))
 
 
 def fmt_causes(causes: dict) -> str:
@@ -91,6 +92,8 @@ def main() -> None:
     parser.add_argument("--algo", choices=ALGOS, default=None)
     parser.add_argument("--rep", choices=list(REPRESENTATIONS), default=None)
     parser.add_argument("--baselines-only", action="store_true")
+    parser.add_argument("--weights-dir", type=str, default=WEIGHTS_DIR,
+                        help="Directory of saved weights (default: <repo>/weights)")
     args = parser.parse_args()
 
     limit = GRID_SIZE ** 2 * MAX_STEPS_FACTOR
@@ -115,9 +118,9 @@ def main() -> None:
         for rep_name in reps:
             seed_means, best, causes = [], 0, {}
             for seed in range(args.seeds):
-                if not weight_exists(algo, rep_name, seed):
+                if not weight_exists(algo, rep_name, seed, args.weights_dir):
                     continue
-                agent = load_agent(algo, rep_name, seed, args.epsilon)
+                agent = load_agent(algo, rep_name, seed, args.epsilon, args.weights_dir)
                 # Fixed evaluation seeds, distinct from the training env seeds (seed + 1000)
                 r = evaluate_agent(agent, make_env(10_000 + seed), n_episodes=args.episodes)
                 seed_means.append(r["mean_score"])

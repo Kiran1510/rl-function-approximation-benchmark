@@ -6,19 +6,19 @@ Features:
     - Live Pygame playback of trained agents
     - Overlay Q-values and agent info on screen
 
-Agents are trained by run_experiments.py; this script only loads saved
+Agents are trained by scripts/run_experiments.py; this script only loads saved
 weights (weights/<algorithm>__<rep>_seed<N>). Playback uses the same
 20x20 grid and 1,200-step limit as training.
 
 Usage:
     # Watch a specific agent play live (seed 0 by default)
-    python record_gameplay.py --watch tile compact
-    python record_gameplay.py --watch dqn extended --seed 3
+    python scripts/record_gameplay.py --watch tile compact
+    python scripts/record_gameplay.py --watch dqn extended --seed 3
 
     # Record a GIF of one agent
-    python record_gameplay.py --record --algo tile --rep compact
+    python scripts/record_gameplay.py --record --algo tile --rep compact
 
-    # Record GIFs for every configuration: use record_all_gifs.py
+    # Record GIFs for every configuration: use scripts/record_all_gifs.py
 """
 
 import argparse
@@ -26,7 +26,8 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 import numpy as np
 
@@ -61,8 +62,8 @@ except ImportError:
 
 GRID_SIZE = 20
 CELL_SIZE = 30
-WEIGHTS_DIR = "weights"        # overridden by --weights-dir
-RECORDINGS_DIR = "recordings"
+WEIGHTS_DIR = os.path.join(ROOT, "weights")          # overridden by --weights-dir
+RECORDINGS_DIR = os.path.join(ROOT, "recordings")
 
 REPRESENTATIONS = {
     "compact": CompactRepresentation,
@@ -340,18 +341,18 @@ def main():
         epilog="""
 examples:
   # Watch DQN on compact representation (seed 0)
-  python record_gameplay.py --watch dqn compact
+  python scripts/record_gameplay.py --watch dqn compact
 
   # Watch a specific seed
-  python record_gameplay.py --watch dqn compact --seed 3
+  python scripts/record_gameplay.py --watch dqn compact --seed 3
 
   # Record a GIF
-  python record_gameplay.py --record --algo dqn --rep compact
+  python scripts/record_gameplay.py --record --algo dqn --rep compact
 
   # Record GIFs for every configuration
-  python record_all_gifs.py
+  python scripts/record_all_gifs.py
 
-Agents are trained with run_experiments.py.
+Agents are trained with scripts/run_experiments.py.
         """,
     )
     parser.add_argument("--record", action="store_true",
@@ -378,7 +379,7 @@ Agents are trained with run_experiments.py.
         watch_live(algo, rep, fps=args.fps, weights_dir=wdir, seed=args.seed)
     elif args.record:
         if not (args.algo and args.rep):
-            parser.error("--record needs --algo and --rep (use record_all_gifs.py for all agents)")
+            parser.error("--record needs --algo and --rep (use scripts/record_all_gifs.py for all agents)")
         record_gif(args.algo, args.rep, fps=args.fps, weights_dir=wdir, seed=args.seed)
     else:
         parser.print_help()

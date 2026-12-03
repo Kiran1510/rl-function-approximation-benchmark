@@ -2,8 +2,8 @@
 Generate all plots from saved experiment results.
 
 Usage:
-    python generate_plots.py              # from results/ directory
-    python generate_plots.py --dir path/  # custom results directory
+    python scripts/generate_plots.py              # <repo>/results -> <repo>/figures
+    python scripts/generate_plots.py --dir path/  # custom results directory
 """
 
 import argparse
@@ -11,7 +11,8 @@ import os
 import sys
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 from snake_rl.utils.experiment import load_results, ExperimentResult
 from snake_rl.utils.plotting import (
@@ -22,7 +23,8 @@ from snake_rl.utils.plotting import (
     plot_performance_heatmap,
 )
 
-FIGURES_DIR = "figures"
+RESULTS_DIR = os.path.join(ROOT, "results")
+FIGURES_DIR = os.path.join(ROOT, "figures")
 
 
 def _output_name(name: str) -> str:
@@ -150,9 +152,9 @@ def generate_all_plots(results: dict, figures_dir: str):
 
 def main():
     parser = argparse.ArgumentParser(description="Generate plots from experiment results")
-    parser.add_argument("--dir", type=str, default="results",
+    parser.add_argument("--dir", type=str, default=RESULTS_DIR,
                         help="Results directory (default: results/)")
-    parser.add_argument("--figures", type=str, default="figures",
+    parser.add_argument("--figures", type=str, default=FIGURES_DIR,
                         help="Output directory for figures (default: figures/)")
     args = parser.parse_args()
 
@@ -164,7 +166,7 @@ def main():
     results = load_all_results(args.dir)
     if not results:
         print("\nNo results found. Run experiments first:")
-        print("  python run_experiments.py --quick")
+        print("  python scripts/run_experiments.py --quick --parallel")
         sys.exit(1)
 
     print(f"\nLoaded {len(results)} configurations.")

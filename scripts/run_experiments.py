@@ -10,13 +10,13 @@ Experiment runner.
     5. Epsilon decay over 80% of training
     6. Default 20,000 episodes (DQN needs more steps to converge with replay)
 
-Usage:
-    python run_experiments.py                          # all configs, one process
-    python run_experiments.py --jobs 10                # all configs, 10 worker processes
-    python run_experiments.py --parallel               # same, one worker per CPU core
-    python run_experiments.py --quick                  # 2k eps, 2 seeds
-    python run_experiments.py --algo dqn --rep compact # single config
-    python run_experiments.py --resume                 # skip configs with saved results
+Usage (from anywhere; outputs go to <repo>/results and <repo>/weights):
+    python scripts/run_experiments.py                          # all configs, one process
+    python scripts/run_experiments.py --jobs 10                # all configs, 10 workers
+    python scripts/run_experiments.py --parallel               # one worker per CPU core
+    python scripts/run_experiments.py --quick                  # 2k eps, 2 seeds
+    python scripts/run_experiments.py --algo dqn --rep compact # single config
+    python scripts/run_experiments.py --resume                 # skip configs with saved results
 
 With --jobs/--parallel, every (configuration, seed) pair is an independent
 task in one shared process pool, so several configurations run at once and
@@ -32,7 +32,8 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 import numpy as np
 
@@ -61,8 +62,8 @@ except ImportError:
 # Configuration
 # ============================================================
 
-RESULTS_DIR = "results"
-WEIGHTS_DIR = "weights"
+RESULTS_DIR = os.path.join(ROOT, "results")
+WEIGHTS_DIR = os.path.join(ROOT, "weights")
 GRID_SIZE = 20
 MAX_STEPS_FACTOR = 3   # 3 × 400 = 1,200 steps max
 
@@ -184,8 +185,8 @@ def weight_name(algo: str, rep: str, seed: int) -> str:
     return f"{run_name(algo, rep)}_seed{seed}"
 
 
-def result_path(algo: str, rep: str) -> str:
-    return os.path.join(RESULTS_DIR, f"{run_name(algo, rep)}.json.gz")
+def result_path(algo: str, rep: str, results_dir: str = RESULTS_DIR) -> str:
+    return os.path.join(results_dir, f"{run_name(algo, rep)}.json.gz")
 
 
 # Rough relative cost per seed, used only to start the slowest tasks first
@@ -209,7 +210,7 @@ def _limit_threads() -> None:
 
 
 def _train_one(algo: str, rep_name: str, config: ExperimentConfig, seed: int,
-               progress_every: int = 0) -> RunLogger:
+               progress_every: int = 0, weights_dir: str = WEIGHTS_DIR) -> RunLogger:
     """Train one seed, save its weights and return its logger."""
     env = make_env(seed + 1000)   # env seed offset so env seed != agent seed
     agent = make_agent(algo, REPRESENTATIONS[rep_name](), config, seed, env)
@@ -226,18 +227,18 @@ def _train_one(algo: str, rep_name: str, config: ExperimentConfig, seed: int,
 
     logger = train_sarsa(agent, env, config, print_every=0, callback=_progress)
 
-    os.makedirs(WEIGHTS_DIR, exist_ok=True)
-    save_agent(agent, weight_name(algo, rep_name, seed), WEIGHTS_DIR)
+    os.makedirs(weights_dir, exist_ok=True)
+    save_agent(agent, weight_name(algo, rep_name, seed), weights_dir)
     return logger
 
 
 def _seed_worker(args: tuple) -> tuple:
     """Train one seed in a subprocess. Returns (algo, rep, seed, logger_dict, seconds)."""
-    algo, rep_name, config_dict, seed, progress_every = args
+    algo, rep_name, config_dict, seed, progress_every, weights_dir = args
     _limit_threads()
     config = ExperimentConfig.from_dict(config_dict)
     start = time.time()
-    logger = _train_one(algo, rep_name, config, seed, progress_every)
+    logger = _train_one(algo, rep_name, config, seed, progress_every, weights_dir)
     return algo, rep_name, seed, logger.to_dict(), time.time() - start
 
 
@@ -246,19 +247,20 @@ def _seed_worker(args: tuple) -> tuple:
 # ============================================================
 
 def _finish_config(algo: str, rep: str, config: ExperimentConfig,
-                   loggers: dict[int, RunLogger]) -> ExperimentResult:
+                   loggers: dict[int, RunLogger], results_dir: str) -> ExperimentResult:
     """Assemble seeds in seed order, save the result file and print a summary."""
     result = ExperimentResult(config)
     for seed in sorted(loggers):
         result.add_run(loggers[seed], seed)
-    save_results(result, result_path(algo, rep))
+    save_results(result, result_path(algo, rep, results_dir))
     perf = result.final_performance()
     print(f"  >> {run_name(algo, rep)}: {perf['mean_score']:.2f} ± {perf['std_score']:.2f} "
           f"(per seed: {[round(m, 2) for m in perf['per_seed_means']]})", flush=True)
     return result
 
 
-def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int) -> dict:
+def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int,
+                   results_dir: str, weights_dir: str) -> dict:
     results = {}
     seeds = list(range(n_seeds))
     for i, (algo, rep) in enumerate(configs, 1):
@@ -268,15 +270,17 @@ def run_sequential(configs: list[tuple], n_episodes: int, n_seeds: int) -> dict:
         for seed in seeds:
             start = time.time()
             loggers[seed] = _train_one(algo, rep, config, seed,
-                                       progress_every=max(n_episodes // 10, 100))
+                                       progress_every=max(n_episodes // 10, 100),
+                                       weights_dir=weights_dir)
             s = loggers[seed].summary()
             print(f"  seed={seed} done in {time.time() - start:.0f}s | "
                   f"final(last 100)={s['mean_score_final']:.2f} | max={s['max_score']}", flush=True)
-        results[(algo, rep)] = _finish_config(algo, rep, config, loggers)
+        results[(algo, rep)] = _finish_config(algo, rep, config, loggers, results_dir)
     return results
 
 
-def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int) -> dict:
+def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int,
+                 results_dir: str, weights_dir: str) -> dict:
     # Inherited by the spawned workers: keep NumPy/BLAS single-threaded too
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS"):
@@ -285,7 +289,7 @@ def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int)
     configs_by_key = {c: make_config(c[0], c[1], n_episodes, n_seeds) for c in configs}
     progress_every = max(n_episodes // 10, 100)
     tasks = [
-        (algo, rep, configs_by_key[(algo, rep)].to_dict(), seed, progress_every)
+        (algo, rep, configs_by_key[(algo, rep)].to_dict(), seed, progress_every, weights_dir)
         for (algo, rep) in configs
         for seed in range(n_seeds)
     ]
@@ -314,7 +318,8 @@ def run_parallel(configs: list[tuple], n_episodes: int, n_seeds: int, jobs: int)
             pending[(algo, rep)][seed] = logger
             if len(pending[(algo, rep)]) == n_seeds:
                 results[(algo, rep)] = _finish_config(
-                    algo, rep, configs_by_key[(algo, rep)], pending.pop((algo, rep))
+                    algo, rep, configs_by_key[(algo, rep)], pending.pop((algo, rep)),
+                    results_dir,
                 )
 
     for name, err in failures:
@@ -333,9 +338,11 @@ def run_all(
     n_seeds: int,
     resume: bool = False,
     jobs: int = 1,
+    results_dir: str = RESULTS_DIR,
+    weights_dir: str = WEIGHTS_DIR,
 ) -> None:
-    os.makedirs(RESULTS_DIR, exist_ok=True)
-    os.makedirs(WEIGHTS_DIR, exist_ok=True)
+    os.makedirs(results_dir, exist_ok=True)
+    os.makedirs(weights_dir, exist_ok=True)
     overall_start = time.time()
 
     print("=" * 70)
@@ -355,7 +362,7 @@ def run_all(
             print(f"SKIPPING {algo} (PyTorch not installed)")
             continue
         for rep in reps:
-            fp = result_path(algo, rep)
+            fp = result_path(algo, rep, results_dir)
             if resume and os.path.exists(fp):
                 print(f"SKIPPING {run_name(algo, rep)} (results exist)")
                 all_results[(algo, rep)] = load_results(fp)
@@ -363,9 +370,11 @@ def run_all(
             configs.append((algo, rep))
 
     if jobs > 1:
-        all_results.update(run_parallel(configs, n_episodes, n_seeds, jobs))
+        all_results.update(run_parallel(configs, n_episodes, n_seeds, jobs,
+                                        results_dir, weights_dir))
     else:
-        all_results.update(run_sequential(configs, n_episodes, n_seeds))
+        all_results.update(run_sequential(configs, n_episodes, n_seeds,
+                                          results_dir, weights_dir))
 
     total_time = time.time() - overall_start
 
@@ -384,7 +393,8 @@ def run_all(
                 print(f"{run_name(algo, rep):<32} "
                       f"{perf['mean_score']:>12.2f} {perf['std_score']:>8.2f} {max_s:>6d}")
 
-    print(f"\nResults saved to: {os.path.abspath(RESULTS_DIR)}/")
+    print(f"\nResults saved to: {os.path.abspath(results_dir)}/")
+    print(f"Weights saved to: {os.path.abspath(weights_dir)}/")
 
 
 # ============================================================
@@ -407,6 +417,10 @@ def main() -> None:
                         help="Worker processes; every (config, seed) pair is one task (default: 1)")
     parser.add_argument("--parallel", action="store_true",
                         help="Shorthand for --jobs <number of CPU cores>")
+    parser.add_argument("--results-dir", type=str, default=RESULTS_DIR,
+                        help="Where to write results (default: <repo>/results)")
+    parser.add_argument("--weights-dir", type=str, default=WEIGHTS_DIR,
+                        help="Where to write weights (default: <repo>/weights)")
     args = parser.parse_args()
 
     if args.quick:
@@ -418,7 +432,8 @@ def main() -> None:
     algos = [args.algo] if args.algo else list(ALGO_IDS)
     reps  = [args.rep]  if args.rep  else list(REPRESENTATIONS)
 
-    run_all(algos, reps, args.episodes, args.seeds, resume=args.resume, jobs=args.jobs)
+    run_all(algos, reps, args.episodes, args.seeds, resume=args.resume, jobs=args.jobs,
+            results_dir=args.results_dir, weights_dir=args.weights_dir)
 
 
 if __name__ == "__main__":
