@@ -68,6 +68,7 @@ rl-function-approximation-benchmark/
 │   ├── generate_plots.py           # results/ → figures/
 │   ├── record_all_gifs.py          # weights/ → recordings/ (one GIF per configuration, seed 0)
 │   ├── record_gameplay.py          # Watch one trained agent live, or record its GIF
+│   ├── progress.py                 # Live progress bar for a running experiment (reads results/run.log)
 │   └── run_tabular_demo.py         # Tabular Q-learning demo (motivates function approximation)
 ├── paper/                          # AAAI-style LaTeX paper
 │   ├── main.tex                    # Paper source (figures are read from ../figures/)
@@ -720,7 +721,7 @@ python scripts/run_experiments.py --quick --parallel        # 2,000 episodes, 2 
 python scripts/run_experiments.py --parallel --resume
 ```
 
-Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`. Each configuration writes `results/<algorithm>__<rep>.json.gz` (e.g. `double_dqn__compact.json.gz`) once all its seeds finish, plus one weight file per seed in `weights/`. Progress lines go to stdout; to keep a log, redirect it, e.g. `> results/run.log 2>&1` (logs in `results/` are gitignored). The full run is CPU-bound and long (several hours on a 10-core laptop). On macOS, `caffeinate -i python scripts/run_experiments.py --parallel` stops the machine from sleeping. A GPU does not help: the network is small, and each update waits on one step of the Python environment.
+Algorithm keys are `linear`, `tile` and `dqn`; representation keys are `compact`, `compact_relative`, `local` and `extended`. Each configuration writes `results/<algorithm>__<rep>.json.gz` (e.g. `double_dqn__compact.json.gz`) once all its seeds finish, plus one weight file per seed in `weights/`. Progress lines go to stdout; to keep a log, redirect it, e.g. `> results/run.log 2>&1` (logs in `results/` are gitignored). While a run is going, `python scripts/progress.py --watch` shows a live progress bar built from that log. The full run is CPU-bound and long (several hours on a 10-core laptop). On macOS, `caffeinate -i python scripts/run_experiments.py --parallel` stops the machine from sleeping. A GPU does not help: the network is small, and each update waits on one step of the Python environment.
 
 After a run:
 
