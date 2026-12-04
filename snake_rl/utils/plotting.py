@@ -33,6 +33,16 @@ def _check_matplotlib():
 # Single experiment plots
 # ============================================================
 
+def _episode_axis(ax) -> None:
+    """Label an episode x-axis with compact ticks (0, 5k, 10k, ...) so they don't collide."""
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+    ax.set_xlabel("Episode")
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+    ax.xaxis.set_major_formatter(
+        FuncFormatter(lambda x, _: f"{x / 1000:g}k" if abs(x) >= 1000 else f"{x:g}")
+    )
+
+
 def plot_learning_curve(
     result,
     window: int = 100,
@@ -69,7 +79,7 @@ def plot_learning_curve(
     if title is None:
         title = f"Learning Curve: {result.config.name}"
     ax.set_title(title, fontsize=13)
-    ax.set_xlabel("Episode")
+    _episode_axis(ax)
     ax.set_ylabel(f"Score (smoothed, window={window})")
     ax.legend()
     ax.grid(True, alpha=0.3)
@@ -105,7 +115,7 @@ def plot_reward_curve(
     if title is None:
         title = f"Reward Curve: {result.config.name}"
     ax.set_title(title, fontsize=13)
-    ax.set_xlabel("Episode")
+    _episode_axis(ax)
     ax.set_ylabel(f"Total Reward (smoothed, window={window})")
     ax.legend()
     ax.grid(True, alpha=0.3)
@@ -162,7 +172,7 @@ def plot_comparison(
         ax.fill_between(episodes, mean - std, mean + std, alpha=0.15, color=color)
 
     ax.set_title(title, fontsize=13)
-    ax.set_xlabel("Episode")
+    _episode_axis(ax)
     ax.set_ylabel(f"Score (smoothed, window={window})")
     ax.legend(loc="best", fontsize=9)
     ax.grid(True, alpha=0.3)
@@ -244,7 +254,7 @@ def plot_comparison_by_representation(
 
         title = REP_TITLES.get(rep_name, rep_name)
         ax.set_title(title, fontsize=11)
-        ax.set_xlabel("Episode")
+        _episode_axis(ax)
         ax.legend(fontsize=8)
         ax.grid(True, alpha=0.3)
         ax.set_ylabel(f"Score (window={window})")
