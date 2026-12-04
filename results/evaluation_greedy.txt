@@ -1,0 +1,22 @@
+Grid 20x20, step limit 1200, 100 episodes, epsilon=0.0
+
+Every policy plays the same 5 x 100 games (env seeds 10000..10004).
+Values: mean ± sample std across seeds of the per-seed mean score, then per-seed means.
+
+Baselines
+  Random                           0.11 ±  0.05  max   2  per-seed [0.17 0.08 0.14 0.09 0.06]  [wall_collision 92%, self_collision 8%]
+  Greedy heuristic                26.42 ±  1.14  max  62  per-seed [25.53 27.43 26.67 27.51 24.96]  [self_collision 99%, wall_collision 1%, max_steps 0%]
+
+Saved agents
+  Linear FA × compact              0.27 ±  0.31  max   7  per-seed [0.01 0.06 0.72 0.46 0.12]  [max_steps 98%, wall_collision 2%]
+  Linear FA × compact_relative    30.55 ±  4.92  max  71  per-seed [38.35 27.77 25.34 29.92 31.38]  [self_collision 100%]
+  Linear FA × local                0.06 ±  0.04  max   2  per-seed [0.07 0.11 0.02 0.07 0.02]  [max_steps 99%, wall_collision 0%, self_collision 0%]
+  Linear FA × extended             0.71 ±  0.96  max  12  per-seed [0.01 2.29 0.13 0.17 0.96]  [max_steps 98%, self_collision 2%, wall_collision 1%]
+  Tile Coding × compact           25.85 ±  1.64  max  55  per-seed [24.91 26.97 27.42 26.47 23.46]  [self_collision 97%, wall_collision 3%]
+  Tile Coding × compact_relative  26.48 ±  1.63  max  58  per-seed [28.55 25.33 24.81 25.87 27.83]  [self_collision 96%, wall_collision 4%]
+  Tile Coding × local              3.26 ±  0.33  max   7  per-seed [3.08 2.96 3.81 3.31 3.15]  [self_collision 45%, wall_collision 34%, max_steps 22%]
+  Tile Coding × extended           1.21 ±  0.08  max   3  per-seed [1.22 1.14 1.32 1.24 1.14]  [self_collision 39%, max_steps 38%, wall_collision 23%]
+  Double DQN × compact            27.66 ±  1.07  max  56  per-seed [27.31 28.02 29.34 26.60 27.01]  [self_collision 97%, wall_collision 3%]
+  Double DQN × compact_relative   27.40 ±  2.73  max  65  per-seed [23.35 30.63 28.35 28.34 26.31]  [self_collision 97%, wall_collision 3%]
+  Double DQN × local              24.71 ±  2.36  max  54  per-seed [26.58 25.11 20.91 24.26 26.71]  [self_collision 82%, wall_collision 18%]
+  Double DQN × extended           32.21 ±  1.47  max  60  per-seed [31.45 34.43 31.83 30.57 32.76]  [self_collision 88%, wall_collision 12%, max_steps 0%]

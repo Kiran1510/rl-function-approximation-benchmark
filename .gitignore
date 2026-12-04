@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.egg-info/
+dist/
+build/
+.env
+CLAUDE.md
+
+# Experiment outputs: the compressed result files (results/*.json.gz) are
+# committed; plain JSON and run logs are not.
+*.json
+results/*.log
+# Per-seed checkpoints for --resume; the combined results/*.json.gz hold the same data
+results/seeds/
+
+# LaTeX build files (paper/)
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
