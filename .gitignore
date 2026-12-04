@@ -29,3 +29,4 @@ paper/*.blg
 paper/*.log
 paper/*.out
 paper/*.synctex.gz
+.venv-jax/
