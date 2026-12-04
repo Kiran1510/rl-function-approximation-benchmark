@@ -28,8 +28,8 @@ except ImportError:
     print("ERROR: Pillow required. pip install Pillow")
     sys.exit(1)
 
-from snake_rl.utils.save_load import load_agent_weights
-from record_gameplay import render_frame, make_agent, weight_name, make_env, REPRESENTATIONS
+from record_gameplay import render_frame, load_trained_agent, make_env
+from run_experiments import REPRESENTATIONS, TORCH_ALGOS, weight_name
 from run_experiments import ALGO_IDS
 
 try:
@@ -47,8 +47,8 @@ RECORDINGS_DIR = os.path.join(ROOT, "recordings")
 
 def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, seed=0):
     """Record a GIF for one agent configuration."""
-    name = weight_name(algo, rep_name, seed=seed)
-    ext = ".pt" if algo == "dqn" else ".npz"
+    name = weight_name(algo, rep_name, seed)
+    ext = ".pt" if algo in TORCH_ALGOS else ".npz"
     weight_file = os.path.join(WEIGHTS_DIR, f"{name}{ext}")
 
     if not os.path.exists(weight_file):
@@ -56,9 +56,7 @@ def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, s
         return False
 
     try:
-        agent = make_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, name=name)
-        load_agent_weights(agent, name, WEIGHTS_DIR)
-        agent.epsilon = 0.0
+        agent = load_trained_agent(algo, rep_name, WEIGHTS_DIR, seed)
     except Exception as e:
         print(f"  SKIP: failed to load agent — {e}")
         return False
@@ -119,7 +117,7 @@ def main():
     args = parser.parse_args()
 
     algos = [args.algo] if args.algo else (
-        list(ALGO_IDS) if HAS_TORCH else ["linear", "tile"]
+        list(ALGO_IDS) if HAS_TORCH else [a for a in ALGO_IDS if a not in TORCH_ALGOS]
     )
     reps = [args.rep] if args.rep else list(REPRESENTATIONS)
 

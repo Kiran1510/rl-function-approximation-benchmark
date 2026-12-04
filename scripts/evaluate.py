@@ -11,11 +11,13 @@ Usage:
     python scripts/evaluate.py --episodes 200 --baselines-only
     python scripts/evaluate.py --algo tile --rep local
     python scripts/evaluate.py --jobs 1                  # single process (default: all cores)
+    python scripts/evaluate.py --save results/evaluation_greedy.json   # per-seed scores for compare.py
 """
 
 import argparse
 import contextlib
 import io
+import json
 import os
 import sys
 import time
@@ -28,22 +30,26 @@ from run_experiments import (
     ALGO_IDS, GRID_SIZE, MAX_STEPS_FACTOR, REPRESENTATIONS, WEIGHTS_DIR, weight_name,
 )
 from snake_rl.env.snake_env import SnakeEnv
-from snake_rl.agents.baselines import RandomAgent, GreedyHeuristicAgent, evaluate_agent
+from snake_rl.agents.baselines import RandomAgent, GreedyHeuristicAgent, PlanningAgent, evaluate_agent
 from snake_rl.agents.linear_sarsa import LinearSarsaAgent
 from snake_rl.agents.tile_sarsa import TileCodingSarsaAgent
 from snake_rl.utils.save_load import load_agent_weights
 
 try:
     from snake_rl.agents.double_dqn import DoubleDQNAgent
+    from snake_rl.agents.neural_sarsa import NeuralSarsaAgent
     HAS_TORCH = True
 except ImportError:
     HAS_TORCH = False
 
 ALGOS = list(ALGO_IDS)
-DISPLAY = {"linear": "Linear FA", "tile": "Tile Coding", "dqn": "Double DQN"}
+DISPLAY = {"linear": "Linear SARSA", "linear_adam": "Linear SARSA (Adam)", "tile_joint": "Tile (joint)", "tile_subset": "Tile (subset)",
+           "nsarsa": "Neural SARSA", "dqn": "Double DQN"}
+TORCH_ALGOS = ("nsarsa", "dqn")
 
 
 EVAL_SEED_OFFSET = 10_000
+CEILING_STEPS = 5_000   # step limit for the planning player's context-only run
 
 
 def make_env(seed: int) -> SnakeEnv:
@@ -51,26 +57,37 @@ def make_env(seed: int) -> SnakeEnv:
 
 
 def load_agent(algo: str, rep_name: str, seed: int, epsilon: float,
-               weights_dir: str = WEIGHTS_DIR):
-    """Rebuild an agent with its training configuration and load its weights."""
+               weights_dir: str = WEIGHTS_DIR, alpha: float = None):
+    """Rebuild an agent with its training configuration and load its weights.
+
+    alpha selects a sweep run's weights (names tagged __a<alpha>)."""
     rep = REPRESENTATIONS[rep_name]()
-    name = weight_name(algo, rep_name, seed)
-    if algo == "linear":
+    name = weight_name(algo, rep_name, seed, alpha)
+    if algo in ("linear", "linear_adam"):
         agent = LinearSarsaAgent(rep, seed=seed)
-    elif algo == "tile":
+    elif algo in ("tile_joint", "tile_subset"):
         data = np.load(os.path.join(weights_dir, f"{name}.npz"))
+        coder = str(data["coder"].ravel()[0]) if "coder" in data.files else "joint"
+        kwargs = {}
+        if coder == "subset":
+            kwargs = dict(subsets=data["subsets"],
+                          subset_size=int(data["subset_size"].ravel()[0]),
+                          n_tiles_per_dim=int(data["n_tiles_per_dim"].ravel()[0]))
         agent = TileCodingSarsaAgent(
             rep,
+            coder=coder,
             n_tilings=int(np.asarray(data["n_tilings"]).ravel()[0]),
             max_size=len(data["w"]),
             seed=seed,
+            **kwargs,
         )
-    elif algo == "dqn":
+    elif algo in TORCH_ALGOS:
         if not HAS_TORCH:
-            raise ImportError("PyTorch required for Double DQN")
+            raise ImportError("PyTorch required for Double DQN and neural SARSA")
         import torch
         ckpt = torch.load(os.path.join(weights_dir, f"{name}.pt"), weights_only=False)
-        agent = DoubleDQNAgent(rep, hidden_dims=tuple(ckpt["hidden_dims"]), seed=seed)
+        cls = DoubleDQNAgent if algo == "dqn" else NeuralSarsaAgent
+        agent = cls(rep, hidden_dims=tuple(ckpt["hidden_dims"]), seed=seed)
     else:
         raise ValueError(f"Unknown algo: {algo}")
     with contextlib.redirect_stdout(io.StringIO()):
@@ -80,7 +97,7 @@ def load_agent(algo: str, rep_name: str, seed: int, epsilon: float,
 
 
 def weight_exists(algo: str, rep_name: str, seed: int, weights_dir: str = WEIGHTS_DIR) -> bool:
-    ext = ".pt" if algo == "dqn" else ".npz"
+    ext = ".pt" if algo in TORCH_ALGOS else ".npz"
     return os.path.exists(os.path.join(weights_dir, f"{weight_name(algo, rep_name, seed)}{ext}"))
 
 
@@ -92,7 +109,8 @@ def fmt_causes(causes: dict) -> str:
 def _eval_task(task: tuple, episodes: int, epsilon: float, weights_dir: str) -> tuple:
     """Evaluate one (policy, seed) pair on env seed EVAL_SEED_OFFSET + seed.
 
-    task is ("random", None, seed), ("heuristic", None, seed) or (algo, rep_name, seed).
+    task is ("random", None, seed), ("heuristic", None, seed), ("planning", None, seed)
+    or (algo, rep_name, seed).
     Runs in a worker process, so it rebuilds everything from picklable arguments.
     """
     if HAS_TORCH:
@@ -103,9 +121,15 @@ def _eval_task(task: tuple, episodes: int, epsilon: float, weights_dir: str) -> 
         agent = RandomAgent(seed=seed)
     elif kind == "heuristic":
         agent = GreedyHeuristicAgent()
+    elif kind in ("planning", "planning_ceiling"):
+        agent = PlanningAgent()
     else:
         agent = load_agent(kind, rep_name, seed, epsilon, weights_dir)
-    r = evaluate_agent(agent, make_env(EVAL_SEED_OFFSET + seed), n_episodes=episodes)
+    env = make_env(EVAL_SEED_OFFSET + seed)
+    if kind == "planning_ceiling":   # same seeds, longer step limit; context only
+        env = SnakeEnv(grid_size=GRID_SIZE, max_steps_factor=CEILING_STEPS / GRID_SIZE ** 2,
+                       seed=EVAL_SEED_OFFSET + seed)
+    r = evaluate_agent(agent, env, n_episodes=episodes)
     return task, r["mean_score"], r["max_score"], r["causes"]
 
 
@@ -141,15 +165,21 @@ class Progress:
 
 
 # Rough relative cost per task, used only to start the slowest tasks first
-_COST = {("tile", "local"): 8, ("tile", "extended"): 8, ("tile", "compact"): 3,
-         ("tile", "compact_relative"): 3}
+def _cost(task: tuple) -> int:
+    if task[0] == "planning_ceiling":
+        return 60
+    if task[0] == "planning":
+        return 20
+    if task[0] == "tile_joint" and not task[1].startswith("compact"):
+        return 8
+    return 1
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate baselines and saved agents")
     parser.add_argument("--episodes", type=int, default=100, help="Episodes per agent/seed")
     parser.add_argument("--epsilon", type=float, default=0.0, help="Exploration during evaluation")
-    parser.add_argument("--seeds", type=int, default=5, help="Number of saved seeds to evaluate")
+    parser.add_argument("--seeds", type=int, default=10, help="Number of saved seeds to evaluate")
     parser.add_argument("--algo", choices=ALGOS, default=None)
     parser.add_argument("--rep", choices=list(REPRESENTATIONS), default=None)
     parser.add_argument("--baselines-only", action="store_true")
@@ -157,24 +187,33 @@ def main() -> None:
                         help="Worker processes (default: all CPU cores; 1 = run in this process)")
     parser.add_argument("--weights-dir", type=str, default=WEIGHTS_DIR,
                         help="Directory of saved weights (default: <repo>/weights)")
+    parser.add_argument("--planner-ceiling", action="store_true",
+                        help=f"Also run the planning player with a {CEILING_STEPS:,}-step limit "
+                             "(context only: shows how far the 1,200-step limit caps it)")
+    parser.add_argument("--save", type=str, default=None, metavar="PATH",
+                        help="Also write per-seed scores as JSON (input for scripts/compare.py)")
     args = parser.parse_args()
 
     # One row per policy: (label, [tasks]). Every policy, baselines included,
-    # plays the same games: for seed s the environment is seeded with
+    # uses the same environment seeds: for seed s the environment is seeded with
     # EVAL_SEED_OFFSET + s, which is distinct from the training env seeds (s + 1000).
     rows = [("Random", [("random", None, s) for s in range(args.seeds)]),
-            ("Greedy heuristic", [("heuristic", None, s) for s in range(args.seeds)])]
+            ("Greedy heuristic", [("heuristic", None, s) for s in range(args.seeds)]),
+            ("Planning player", [("planning", None, s) for s in range(args.seeds)])]
+    if args.planner_ceiling:
+        rows.append((f"Planning, {CEILING_STEPS:,}-step limit (context)",
+                     [("planning_ceiling", None, s) for s in range(args.seeds)]))
     n_baselines = len(rows)
     skipped = []
     if not args.baselines_only:
         for algo in ([args.algo] if args.algo else ALGOS):
-            if algo == "dqn" and not HAS_TORCH:
+            if algo in TORCH_ALGOS and not HAS_TORCH:
                 skipped.append(f"  {DISPLAY[algo]}: skipped (PyTorch not installed)")
                 continue
             for rep_name in ([args.rep] if args.rep else list(REPRESENTATIONS)):
                 seeds = [s for s in range(args.seeds) if weight_exists(algo, rep_name, s, args.weights_dir)]
                 if not seeds:
-                    skipped.append(f"  {DISPLAY[algo] + ' × ' + rep_name:<30} no weights found")
+                    skipped.append(f"  {DISPLAY[algo] + ' × ' + rep_name:<36} no weights found")
                     continue
                 rows.append((f"{DISPLAY[algo]} × {rep_name}", [(algo, rep_name, s) for s in seeds]))
 
@@ -190,7 +229,7 @@ def main() -> None:
         from concurrent.futures import ProcessPoolExecutor, as_completed
         for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             os.environ.setdefault(var, "1")
-        ordered = sorted(tasks, key=lambda t: -_COST.get((t[0], t[1]), 1))
+        ordered = sorted(tasks, key=lambda t: -_cost(t))
         with ProcessPoolExecutor(max_workers=jobs) as pool:
             futures = [pool.submit(_eval_task, t, args.episodes, args.epsilon, args.weights_dir)
                        for t in ordered]
@@ -203,8 +242,9 @@ def main() -> None:
     limit = GRID_SIZE ** 2 * MAX_STEPS_FACTOR
     print(f"Grid {GRID_SIZE}x{GRID_SIZE}, step limit {limit}, "
           f"{args.episodes} episodes, epsilon={args.epsilon}\n")
-    print(f"Every policy plays the same {args.seeds} x {args.episodes} games "
-          f"(env seeds {EVAL_SEED_OFFSET}..{EVAL_SEED_OFFSET + args.seeds - 1}).")
+    print(f"Every policy plays {args.seeds} x {args.episodes} games on the same environment seeds "
+          f"({EVAL_SEED_OFFSET}..{EVAL_SEED_OFFSET + args.seeds - 1}); food positions diverge "
+          f"once policies act differently.")
     print("Values: mean ± sample std across seeds of the per-seed mean score, then per-seed means.\n")
     print("Baselines")
     for i, (label, row_tasks) in enumerate(rows):
@@ -213,6 +253,22 @@ def main() -> None:
         report(label, [results[t] for t in row_tasks])
     if skipped:
         print("\n".join(skipped))
+
+    if args.save:
+        out = {"episodes": args.episodes, "epsilon": args.epsilon,
+               "eval_env_seed_offset": EVAL_SEED_OFFSET, "policies": {}}
+        for label, row_tasks in rows:
+            kind, rep_name, _ = row_tasks[0]
+            key = kind if rep_name is None else f"{kind}/{rep_name}"
+            out["policies"][key] = {
+                "label": label,
+                "seeds": [t[2] for t in row_tasks],
+                "per_seed": [results[t][0] for t in row_tasks],
+            }
+        os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
+        with open(args.save, "w") as f:
+            json.dump(out, f, indent=1)
+        print(f"\nPer-seed scores written to {args.save}")
 
 
 def report(label: str, seed_results: list) -> None:
@@ -225,7 +281,7 @@ def report(label: str, seed_results: list) -> None:
             causes[k] = causes.get(k, 0) + n
     sd = np.std(seed_means, ddof=1) if len(seed_means) > 1 else 0.0
     per_seed = " ".join(f"{m:.2f}" for m in seed_means)
-    print(f"  {label:<30} {np.mean(seed_means):6.2f} ± {sd:5.2f}  max {best:3d}  "
+    print(f"  {label:<36} {np.mean(seed_means):6.2f} ± {sd:5.2f}  max {best:3d}  "
           f"per-seed [{per_seed}]  [{fmt_causes(causes)}]")
 
 if __name__ == "__main__":

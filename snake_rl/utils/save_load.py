@@ -1,7 +1,7 @@
 """
 Save and load trained agent weights.
 
-Supports all three agent types: Linear FA, Tile Coding (.npz) and Double DQN (.pt).
+Supports Linear FA and Tile Coding (.npz), and Double DQN and neural SARSA (.pt).
 """
 
 import os
@@ -23,17 +23,26 @@ def save_agent(agent, name: str, directory: str = WEIGHTS_DIR):
 
     elif agent_type == "TileCodingSarsaAgent":
         filepath = os.path.join(directory, f"{name}.npz")
-        np.savez(filepath,
+        coder = getattr(agent, "coder", "joint")
+        extra = {}
+        if coder == "subset":
+            tc = agent.tile_coder
+            extra = dict(subsets=tc.subsets, subset_size=np.array([tc.subset_size]),
+                         n_tiles_per_dim=np.array([tc.n_tiles_per_dim]))
+        # Compressed: the tables are mostly zeros, so this keeps files small
+        np.savez_compressed(filepath,
                  w=agent.w,
                  alpha=np.array([agent._raw_alpha]),
                  gamma=np.array([agent.gamma]),
                  n_tilings=np.array([agent.n_tilings]),
+                 coder=np.array([coder]),
                  feature_min=agent.tile_rep.feature_min if agent.tile_rep._initialized else np.array([]),
                  feature_max=agent.tile_rep.feature_max if agent.tile_rep._initialized else np.array([]),
+                 **extra,
                  )
         print(f"Saved TileCodingSarsaAgent weights to {filepath}")
 
-    elif agent_type == "DoubleDQNAgent":
+    elif agent_type in ("DoubleDQNAgent", "NeuralSarsaAgent"):
         try:
             import torch
             filepath = os.path.join(directory, f"{name}.pt")
@@ -65,13 +74,20 @@ def load_agent_weights(agent, name: str, directory: str = WEIGHTS_DIR):
         filepath = os.path.join(directory, f"{name}.npz")
         data = np.load(filepath)
         agent.w = data["w"]
+        if "subsets" in data.files:   # subset coder: the tilings must match exactly
+            saved = data["subsets"].astype(np.int64)
+            if saved.shape != agent.tile_coder.subsets.shape:
+                raise ValueError(
+                    f"{filepath}: saved tilings have shape {saved.shape}, the agent's "
+                    f"{agent.tile_coder.subsets.shape}; build the agent with subsets=<saved>")
+            agent.tile_coder.subsets = saved
         if len(data["feature_min"]) > 0:
             agent.tile_rep.feature_min = data["feature_min"]
             agent.tile_rep.feature_max = data["feature_max"]
             agent.tile_rep._initialized = True
         print(f"Loaded TileCodingSarsaAgent weights from {filepath}")
 
-    elif agent_type == "DoubleDQNAgent":
+    elif agent_type in ("DoubleDQNAgent", "NeuralSarsaAgent"):
         try:
             import torch
             filepath = os.path.join(directory, f"{name}.pt")

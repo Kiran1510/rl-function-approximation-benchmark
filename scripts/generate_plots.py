@@ -16,6 +16,8 @@ sys.path.insert(0, ROOT)
 
 from snake_rl.utils.experiment import load_results, ExperimentResult
 from snake_rl.utils.plotting import (
+    ALGO_LABELS as ALGO_DISPLAY,
+    REP_LABELS as REP_DISPLAY,
     plot_learning_curve,
     plot_comparison,
     plot_comparison_by_representation,
@@ -69,19 +71,6 @@ def generate_all_plots(results: dict, figures_dir: str):
         save_path = os.path.join(figures_dir, f"learning_curve_{_output_name(name)}.png")
         plot_learning_curve(result, window=100, save_path=save_path)
 
-    ALGO_DISPLAY = {
-        "linear_sarsa": "Linear FA",
-        "tile_sarsa":   "Tile Coding",
-        "double_dqn":   "Double DQN",
-        "mlp_sarsa":    "Double DQN",   # identifier used before the rename
-    }
-    REP_DISPLAY = {
-        "compact":  "Compact (11d)",
-        "compact_relative": "Compact, relative food (11d)",
-        "local":    "Local (109d)",
-        "extended": "Extended (126d)",
-    }
-
     # 2. Comparison by algorithm (all reps on one plot per algo)
     print("\n--- Algorithm comparison plots ---")
     algos = set()
@@ -131,7 +120,7 @@ def generate_all_plots(results: dict, figures_dir: str):
     save_path = os.path.join(figures_dir, "final_performance.png")
     plot_final_performance_table(all_results, save_path=save_path)
 
-    # 6. Heatmap (3×3 summary — best single figure for a paper)
+    # 6. Heatmap (algorithms × representations summary)
     print("\n--- Performance heatmap ---")
     save_path = os.path.join(figures_dir, "heatmap.png")
     plot_performance_heatmap(all_results, save_path=save_path)
@@ -140,14 +129,13 @@ def generate_all_plots(results: dict, figures_dir: str):
     print("\n" + "=" * 70)
     print("RESULTS TABLE (for report)")
     print("=" * 70)
-    print(f"\n{'Configuration':<30} {'Mean':>8} {'± Std':>8} {'Max':>6} {'Conv. Ep':>10}")
+    print(f"\n{'Configuration':<40} {'Mean':>8} {'± Std':>8} {'Max':>6}")
     print("-" * 65)
     for name in sorted(results.keys()):
         result = results[name]
         perf = result.final_performance()
-        conv = result.convergence_episode()
         max_score = max(max(l.scores) for l in result.run_loggers)
-        print(f"{name:<30} {perf['mean_score']:>8.2f} {perf['std_score']:>8.2f} {max_score:>6} {conv['mean']:>10.0f}")
+        print(f"{name:<40} {perf['mean_score']:>8.2f} {perf['std_score']:>8.2f} {max_score:>6}")
 
 
 def main():

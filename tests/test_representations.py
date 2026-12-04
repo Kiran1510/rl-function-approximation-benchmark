@@ -18,7 +18,9 @@ from snake_rl.representations.features import (
     CompactRepresentation,
     CompactRelativeRepresentation,
     LocalNeighborhoodRepresentation,
+    LocalRelativeRepresentation,
     ExtendedRepresentation,
+    ExtendedRelativeRepresentation,
     get_representation,
 )
 
@@ -149,18 +151,18 @@ class TestLocalNeighborhoodRepresentation:
 
     def test_state_dim(self):
         rep = LocalNeighborhoodRepresentation()
-        assert rep.state_dim == 109  # 5*5*4 + 4 + 5
+        assert rep.state_dim == 113  # 5*5*4 + 4 food + 5 length + 4 heading
 
     def test_feature_dim(self):
         rep = LocalNeighborhoodRepresentation()
-        assert rep.feature_dim == 109 * 3
+        assert rep.feature_dim == 113 * 3
 
     def test_output_shape(self):
         env = SnakeEnv(grid_size=10, seed=42)
         obs, _ = env.reset()
         rep = LocalNeighborhoodRepresentation()
         feats = rep.get_state_features(obs)
-        assert feats.shape == (109,)
+        assert feats.shape == (113,)
         assert feats.dtype == np.float32
 
     def test_window_cells_one_hot(self):
@@ -206,14 +208,14 @@ class TestLocalNeighborhoodRepresentation:
         obs, _ = env.reset()
         rep = LocalNeighborhoodRepresentation()
         feats = rep.get_state_features(obs)
-        # Length buckets are the last 5 features
-        buckets = feats[-5:]
+        # Length buckets follow the window (100) and food direction (4)
+        buckets = feats[104:109]
         assert buckets[0] == 1.0, "Length 3 should be in bucket [1-5]"
         assert np.sum(buckets) == 1.0, "Only one bucket should be active"
 
     def test_custom_window_size(self):
         rep = LocalNeighborhoodRepresentation(window_size=3)
-        expected = 3 * 3 * 4 + 4 + 5  # 36 + 4 + 5 = 45
+        expected = 3 * 3 * 4 + 4 + 5 + 4  # 36 + 4 + 5 + 4 = 49
         assert rep.state_dim == expected
 
 
@@ -294,7 +296,8 @@ class TestExtendedRepresentation:
         # Body scan left (dx=-1, dy=0): should find body at (3,5), distance=2
         # Body distances are at indices 110-113: up, down, left, right
         left_body_dist = feats[112]  # left direction scan
-        assert left_body_dist > 0.0, "Should detect body to the left"
+        assert abs(left_body_dist - 2 / 10) < 1e-6, "Should detect body two cells to the left"
+        assert feats[110] == 1.0, "No body above: encoded as 1.0"
 
     def test_danger_signals_present(self):
         """Danger signals should match compact representation logic."""
@@ -432,13 +435,140 @@ class TestCompactRelativeRepresentation:
 # Cross-representation Tests
 # ============================================================
 
+# ============================================================
+# Local: heading feature, and heading-relative Local/Extended
+# ============================================================
+
+def _rotate_obs(obs: dict) -> dict:
+    """The same game state rotated 90° clockwise on the (square) grid."""
+    n = obs["grid_size"]
+    rot = lambda p: (n - 1 - p[1], p[0])
+    dx, dy = obs["direction"]
+    return dict(obs, snake=[rot(p) for p in obs["snake"]], food=rot(obs["food"]),
+                direction=(-dy, dx))
+
+
+def _visited_states(n_episodes=10, grid_size=12, seed=3):
+    """States from random play, including longer snakes and wall contact."""
+    env = SnakeEnv(grid_size=grid_size, seed=seed)
+    rng = np.random.default_rng(0)
+    states = []
+    for _ in range(n_episodes):
+        obs, _ = env.reset()
+        while not env.done:
+            states.append(obs)
+            obs, _, _, _, _ = env.step(int(rng.integers(3)))
+    return states
+
+
+# Index range of the absolute heading one-hot in each representation
+HEADING_SLICE = {"compact_relative": slice(3, 7), "local_relative": slice(109, 113),
+                 "extended_relative": slice(119, 123)}
+
+
+class TestHeadingRelativeRepresentations:
+
+    def test_dimensions_match_absolute_twins(self):
+        assert LocalRelativeRepresentation().state_dim == LocalNeighborhoodRepresentation().state_dim == 113
+        assert ExtendedRelativeRepresentation().state_dim == ExtendedRepresentation().state_dim == 126
+
+    def test_local_heading_one_hot(self):
+        rep = LocalNeighborhoodRepresentation()
+        for d, idx in [(UP, 0), (DOWN, 1), (LEFT_DIR, 2), (RIGHT_DIR, 3)]:
+            feats = rep.get_state_features(_obs((5, 5), d, (1, 1)))
+            heading = feats[109:113]
+            assert heading[idx] == 1.0 and heading.sum() == 1.0
+
+    def test_identical_to_absolute_when_heading_up(self):
+        """Facing up, the heading frame coincides with the grid frame."""
+        pairs = [(CompactRepresentation(), CompactRelativeRepresentation()),
+                 (LocalNeighborhoodRepresentation(), LocalRelativeRepresentation()),
+                 (ExtendedRepresentation(), ExtendedRelativeRepresentation())]
+        n = 0
+        for obs in _visited_states():
+            if obs["direction"] != UP:
+                continue
+            for absolute, relative in pairs:
+                assert np.array_equal(absolute.get_state_features(obs),
+                                      relative.get_state_features(obs))
+            n += 1
+        assert n > 20
+
+    def test_invariant_to_rotating_the_board(self):
+        """Rotating the whole state changes nothing in the heading frame except the
+        absolute heading bits; the absolute representations do change."""
+        for obs in _visited_states(n_episodes=5):
+            rotated = _rotate_obs(obs)
+            for name, sl in HEADING_SLICE.items():
+                rep = get_representation(name)
+                a, b = rep.get_state_features(obs), rep.get_state_features(rotated)
+                keep = np.ones(len(a), bool)
+                keep[sl] = False
+                assert np.array_equal(a[keep], b[keep]), name
+                assert not np.array_equal(a[sl], b[sl]), name
+
+    def test_window_turns_with_the_snake(self):
+        """Food directly ahead is in the top-middle cell of the relative window for
+        every heading."""
+        rep = LocalRelativeRepresentation()
+        for d in (UP, DOWN, LEFT_DIR, RIGHT_DIR):
+            head = (5, 5)
+            food = (head[0] + 2 * d[0], head[1] + 2 * d[1])
+            feats = rep.get_state_features(_obs(head, d, food))
+            top_middle = feats[2 * 4:3 * 4]          # row 0 (two ahead), column 2
+            assert top_middle[1] == 1.0, f"food not ahead for heading {d}"
+            assert feats[100] == 1.0                 # food-ahead bit
+
+    def test_relative_left_column_is_snake_left(self):
+        """The left column of the relative window is on the snake's left side."""
+        rep = LocalRelativeRepresentation()
+        # Heading right at the top wall: the snake's left (north) is off-grid
+        feats = rep.get_state_features(_obs((5, 0), RIGHT_DIR, (9, 9)))
+        cell = lambda r, c: feats[(r * 5 + c) * 4:(r * 5 + c + 1) * 4]
+        assert cell(2, 0)[2] == 1.0 and cell(2, 1)[2] == 1.0   # two cells left: wall
+        assert cell(2, 3)[2] == 0.0                            # one cell right: not wall
+
+    def test_extended_relative_distances(self):
+        rep = ExtendedRelativeRepresentation()
+        # Heading left from (3, 5) on a 10x10 grid: ahead is west, behind is east
+        obs = _obs((3, 5), LEFT_DIR, (8, 8))
+        feats = rep.get_state_features(obs)
+        walls = feats[114:118]   # ahead, behind, left, right
+        assert np.allclose(walls, [3 / 9, 6 / 9, 4 / 9, 5 / 9])
+
+    def test_extended_no_body_encoded_as_one(self):
+        """"No body in this direction" is 1.0, not 0, so it does not sit next to
+        "body adjacent"."""
+        for rep in (ExtendedRepresentation(), ExtendedRelativeRepresentation()):
+            feats = rep.get_state_features(_obs((5, 5), UP, (1, 1)))
+            assert np.allclose(feats[110:114], 1.0)
+
+    def test_extended_body_adjacent_is_small(self):
+        rep = ExtendedRelativeRepresentation()
+        obs = {"snake": [(5, 5), (5, 6), (5, 7)], "food": (1, 1), "direction": UP,
+               "score": 0, "steps": 0, "grid_size": 10}
+        feats = rep.get_state_features(obs)
+        assert np.isclose(feats[111], 1 / 10)    # behind: neck one cell away
+        assert np.isclose(feats[110], 1.0)       # ahead: no body
+
+    def test_all_features_in_unit_interval(self):
+        reps = [get_representation(n) for n in
+                ("compact", "compact_relative", "local", "local_relative",
+                 "extended", "extended_relative")]
+        for obs in _visited_states(n_episodes=5):
+            for rep in reps:
+                f = rep.get_state_features(obs)
+                assert f.min() >= 0.0 and f.max() <= 1.0
+
+
 class TestCrossRepresentation:
 
     def test_all_representations_run(self):
         """All representations should produce valid output for a normal game state."""
         env = SnakeEnv(grid_size=10, seed=42)
         obs, _ = env.reset()
-        for name in ["compact", "compact_relative", "local", "extended"]:
+        for name in ["compact", "compact_relative", "local", "local_relative",
+                     "extended", "extended_relative"]:
             rep = get_representation(name)
             feats = rep.get_state_features(obs)
             assert feats.ndim == 1

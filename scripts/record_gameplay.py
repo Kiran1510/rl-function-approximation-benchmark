@@ -12,11 +12,11 @@ weights (weights/<algorithm>__<rep>_seed<N>). Playback uses the same
 
 Usage:
     # Watch a specific agent play live (seed 0 by default)
-    python scripts/record_gameplay.py --watch tile compact
+    python scripts/record_gameplay.py --watch tile_subset compact
     python scripts/record_gameplay.py --watch dqn extended --seed 3
 
     # Record a GIF of one agent
-    python scripts/record_gameplay.py --record --algo tile --rep compact
+    python scripts/record_gameplay.py --record --algo tile_subset --rep compact
 
     # Record GIFs for every configuration: use scripts/record_all_gifs.py
 """
@@ -32,20 +32,8 @@ sys.path.insert(0, ROOT)
 import numpy as np
 
 from snake_rl.env.snake_env import SnakeEnv
-from snake_rl.representations.features import (
-    CompactRepresentation, CompactRelativeRepresentation,
-    LocalNeighborhoodRepresentation, ExtendedRepresentation,
-)
-from snake_rl.agents.linear_sarsa import LinearSarsaAgent
-from snake_rl.agents.tile_sarsa import TileCodingSarsaAgent
-from snake_rl.utils.save_load import load_agent_weights
-from run_experiments import ALGO_IDS, MAX_STEPS_FACTOR
-
-try:
-    from snake_rl.agents.double_dqn import DoubleDQNAgent
-    HAS_TORCH = True
-except ImportError:
-    HAS_TORCH = False
+from run_experiments import ALGO_IDS, MAX_STEPS_FACTOR, REPRESENTATIONS, weight_name
+from evaluate import load_agent, weight_exists
 
 try:
     import pygame
@@ -65,12 +53,6 @@ CELL_SIZE = 30
 WEIGHTS_DIR = os.path.join(ROOT, "weights")          # overridden by --weights-dir
 RECORDINGS_DIR = os.path.join(ROOT, "recordings")
 
-REPRESENTATIONS = {
-    "compact": CompactRepresentation,
-    "compact_relative": CompactRelativeRepresentation,
-    "local": LocalNeighborhoodRepresentation,
-    "extended": ExtendedRepresentation,
-}
 
 
 # Colors
@@ -84,73 +66,14 @@ COLOR_TEXT_DIM = (140, 140, 140)
 COLOR_PANEL = (30, 30, 30)
 
 
-def _mlp_hidden_dims_from_checkpoint(pt_path: str) -> tuple:
-    """Read hidden_dims from a saved .pt checkpoint without loading the full model."""
-    import torch
-    ckpt = torch.load(pt_path, weights_only=False)
-    return tuple(ckpt.get("hidden_dims", (128,)))
-
-
-def make_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, name=None):
-    """
-    Create a fresh agent for the given algo/rep.
-
-    For the DQN agent, reads the architecture (hidden_dims) directly from
-    the checkpoint file so any saved architecture loads correctly without
-    any flags.
-    """
-    rep = REPRESENTATIONS[rep_name]()
-
-    if algo == "linear":
-        return LinearSarsaAgent(rep, alpha=0.01, gamma=0.95, seed=42)
-
-    elif algo == "tile":
-        # Detect hash table size and number of tilings from saved weights.
-        # n_tilings must match training: the tiling index is part of the hash,
-        # so a mismatch maps states to the wrong weights.
-        tile_name = name or weight_name(algo, rep_name)
-        npz_path = os.path.join(weights_dir, f"{tile_name}.npz")
-        max_size = 65536
-        n_tilings = 8
-        if os.path.exists(npz_path):
-            data = np.load(npz_path)
-            max_size = len(data["w"])
-            if "n_tilings" in data.files:
-                n_tilings = int(np.asarray(data["n_tilings"]).ravel()[0])
-        return TileCodingSarsaAgent(rep, n_tilings=n_tilings, n_tiles_per_dim=4,
-                                    max_size=max_size, alpha=0.05, gamma=0.95, seed=42)
-
-    elif algo == "dqn":
-        if not HAS_TORCH:
-            raise ImportError("PyTorch required for DQN")
-        mlp_name = name or weight_name(algo, rep_name)
-        pt_path = os.path.join(weights_dir, f"{mlp_name}.pt")
-        if os.path.exists(pt_path):
-            hidden_dims = _mlp_hidden_dims_from_checkpoint(pt_path)
-        else:
-            hidden_dims = (128,)
-        return DoubleDQNAgent(rep, hidden_dims=hidden_dims, alpha=0.001, gamma=0.95, seed=42)
-
-    raise ValueError(f"Unknown algo: {algo}")
-
-
-def weight_name(algo, rep, seed=0, weights_dir=None):
-    """Return the weight file stem for algo/rep/seed, e.g. double_dqn__compact_seed0."""
-    return f"{ALGO_IDS[algo]}__{rep}_seed{seed}"
-
-
 def make_env(seed=None) -> SnakeEnv:
     """Same grid and step limit as training."""
     return SnakeEnv(grid_size=GRID_SIZE, max_steps_factor=MAX_STEPS_FACTOR, seed=seed)
 
 
 def load_trained_agent(algo, rep_name, weights_dir=WEIGHTS_DIR, seed=0):
-    """Load a trained agent from saved weights."""
-    name = weight_name(algo, rep_name, seed=seed, weights_dir=weights_dir)
-    agent = make_agent(algo, rep_name, weights_dir=weights_dir, name=name)
-    load_agent_weights(agent, name, weights_dir)
-    agent.epsilon = 0.0   # fully greedy for evaluation
-    return agent
+    """Load a trained agent from saved weights, fully greedy (same loader as evaluate.py)."""
+    return load_agent(algo, rep_name, seed, 0.0, weights_dir)
 
 
 def render_frame(surface, env, agent_name="", score_info="", q_vals=None):

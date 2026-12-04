@@ -13,10 +13,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import numpy as np
 from snake_rl.env.snake_env import SnakeEnv
+import tempfile
+import contextlib
+import io
+
 from snake_rl.representations.features import (
-    CompactRepresentation, LocalNeighborhoodRepresentation, ExtendedRepresentation,
+    CompactRepresentation, CompactRelativeRepresentation,
+    LocalNeighborhoodRepresentation, ExtendedRepresentation, get_representation,
 )
-from snake_rl.agents.tile_sarsa import TileCoder, TileCodingRepresentation, TileCodingSarsaAgent
+from snake_rl.agents.tile_sarsa import (
+    TileCoder, SubsetTileCoder, TileCodingRepresentation, TileCodingSarsaAgent,
+    structured_subsets, subset_coverage,
+)
+from snake_rl.utils.save_load import save_agent, load_agent_weights
 from snake_rl.agents.train import train_sarsa
 from snake_rl.utils.experiment import ExperimentConfig
 
@@ -83,6 +92,219 @@ class TestTileCoder:
         tiles_high = tc.get_active_tiles(np.array([1.0, 1.0]), 0)
         assert len(tiles_low) == 8
         assert len(tiles_high) == 8
+
+
+class TestJointCoderDegeneracy:
+    """Documents why the joint coder acts as a lookup table on binary inputs."""
+
+    def test_all_tilings_coincide_on_binary_inputs(self):
+        tc = TileCoder(n_tilings=8, n_tiles_per_dim=4, n_dims=11)
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            bits = rng.integers(0, 2, 11).astype(float)
+            x = 0.01 + 0.98 * bits     # what the sampled normalization produces
+            coords = [tuple(int(min(max(x[d] + tc.offsets[t, d], 0.0), 0.9999) * 4)
+                            for d in range(11)) for t in range(8)]
+            assert len(set(coords)) == 1, "joint tilings should coincide on binary inputs"
+
+    def test_one_bit_flip_shares_no_tiles(self):
+        tc = TileCoder(n_tilings=8, n_tiles_per_dim=4, n_dims=11, max_size=2**20)
+        x = np.full(11, 0.01)
+        y = x.copy()
+        y[4] = 0.99
+        shared = np.intersect1d(tc.get_active_tiles(x, 0), tc.get_active_tiles(y, 0))
+        assert len(shared) == 0, "no generalization between distinct binary states"
+
+
+class TestSubsetTileCoder:
+
+    def test_shape_and_range(self):
+        tc = SubsetTileCoder(n_tilings=32, subset_size=4, n_dims=11, max_size=4096)
+        tiles = tc.get_active_tiles(np.random.default_rng(0).random(11), 1)
+        assert tiles.shape == (32,)
+        assert tiles.min() >= 0 and tiles.max() < 4096
+
+    def test_subsets_cover_every_dimension_evenly(self):
+        tc = SubsetTileCoder(n_tilings=64, subset_size=4, n_dims=113)
+        counts = np.bincount(tc.subsets.ravel(), minlength=113)
+        assert counts.min() >= 2 and counts.max() - counts.min() <= 1
+        assert all(len(set(row)) == 4 for row in tc.subsets), "no repeated dims in a subset"
+
+    def test_deterministic_and_restorable(self):
+        a = SubsetTileCoder(n_tilings=16, n_dims=20, seed=7)
+        b = SubsetTileCoder(n_tilings=16, n_dims=20, seed=7)
+        c = SubsetTileCoder(n_tilings=16, n_dims=20, seed=99, subsets=a.subsets)
+        x = np.random.default_rng(1).random(20)
+        assert np.array_equal(a.get_active_tiles(x, 2), b.get_active_tiles(x, 2))
+        assert np.array_equal(a.get_active_tiles(x, 2), c.get_active_tiles(x, 2))
+
+    def test_binary_values_always_separate(self):
+        """0 and 1 land in different tiles in every tiling (unlike the joint coder)."""
+        tc = SubsetTileCoder(n_tilings=32, n_dims=11)
+        c0 = tc.state_coords(np.zeros(11))
+        c1 = tc.state_coords(np.ones(11))
+        assert np.all(c0 != c1)
+
+    def test_one_bit_flip_changes_only_tilings_that_contain_it(self):
+        tc = SubsetTileCoder(n_tilings=64, subset_size=4, n_dims=113, max_size=2**22)
+        x = np.zeros(113)
+        y = x.copy()
+        y[10] = 1.0
+        changed = tc.get_active_tiles(x, 0) != tc.get_active_tiles(y, 0)
+        contains = (tc.subsets == 10).any(axis=1)
+        assert np.array_equal(changed, contains)
+
+    def test_actions_use_different_tiles(self):
+        tc = SubsetTileCoder(n_tilings=32, n_dims=11, max_size=2**22)
+        x = np.random.default_rng(2).random(11)
+        assert len(np.intersect1d(tc.get_active_tiles(x, 0), tc.get_active_tiles(x, 1))) == 0
+
+    def test_asymmetric_offsets(self):
+        tc = SubsetTileCoder(n_tilings=8, subset_size=4, n_dims=11)
+        # Tiling 1 shifts its dimensions by 1/8, 3/8, 5/8, 7/8 of a tile width
+        assert np.allclose(tc.offsets[1], [1 / 8, 3 / 8, 5 / 8, 7 / 8])
+        assert np.allclose(tc.offsets[0], 0.0)
+
+    def test_continuous_inputs_generalize(self):
+        """Nearby continuous inputs share most tiles; distant ones share fewer."""
+        tc = SubsetTileCoder(n_tilings=32, subset_size=2, n_dims=2, max_size=2**22)
+        base = np.array([0.40, 0.40])
+        near = tc.get_active_tiles(base + 0.02, 0)
+        far = tc.get_active_tiles(base + 0.40, 0)
+        anchor = tc.get_active_tiles(base, 0)
+        assert np.sum(anchor == near) > np.sum(anchor == far)
+
+
+class TestSubsetTileAgent:
+
+    def _agent(self, rep=None, **kw):
+        return TileCodingSarsaAgent(rep or CompactRepresentation(), coder="subset",
+                                    n_tilings=16, max_size=8192, seed=0, **kw)
+
+    def test_initialize_is_noop(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        agent = self._agent()
+        agent.initialize(env)
+        assert not agent.tile_rep._initialized   # fixed normalization, nothing estimated
+
+    def test_q_values_match_q_value(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        agent = self._agent()
+        agent.w = np.random.default_rng(0).normal(size=agent.w.shape).astype(np.float32)
+        obs, _ = env.reset()
+        assert np.allclose(agent.q_values(obs), [agent.q_value(obs, a) for a in range(3)])
+
+    def test_save_load_roundtrip(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        agent = self._agent(rep=ExtendedRepresentation())
+        agent.w = np.random.default_rng(0).normal(size=agent.w.shape).astype(np.float32)
+        obs, _ = env.reset()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            save_agent(agent, "t", d)
+            other = TileCodingSarsaAgent(ExtendedRepresentation(), coder="subset",
+                                         n_tilings=16, max_size=8192, seed=123)
+            load_agent_weights(other, "t", d)
+        assert np.allclose(agent.q_values(obs), other.q_values(obs))
+
+    def test_unknown_coder_rejected(self):
+        try:
+            TileCodingSarsaAgent(CompactRepresentation(), coder="nope")
+        except ValueError:
+            return
+        raise AssertionError("expected ValueError")
+
+    def test_learns_heading_food_interaction(self):
+        """Subset tilings can represent heading x food conjunctions, so the agent
+        learns on Compact (absolute frame), where linear SARSA cannot."""
+        env = SnakeEnv(grid_size=10, max_steps_factor=3, seed=1000)
+        agent = TileCodingSarsaAgent(CompactRepresentation(), coder="subset",
+                                     n_tilings=32, max_size=65536, alpha=0.1, seed=0)
+        config = ExperimentConfig(algorithm="tile_subset_sarsa", representation="compact",
+                                  n_episodes=600, grid_size=10, alpha=0.1)
+        logger = train_sarsa(agent, env, config, print_every=0)
+        assert np.mean(logger.scores[-100:]) > 3 * max(np.mean(logger.scores[:100]), 0.3)
+
+
+class TestStructuredSubsets:
+    """Random subsets of 100+ dims almost never pair heading with food; the
+    structured subsets guarantee every pair the task needs."""
+
+    FOOD = {"compact": [7, 8, 9, 10], "local": [100, 101, 102, 103],
+            "extended": [100, 101, 102, 103]}
+
+    def test_every_heading_food_pair_covered(self):
+        for name in ("compact", "compact_relative", "local", "local_relative",
+                     "extended", "extended_relative"):
+            g = get_representation(name).feature_groups()
+            subs = structured_subsets(g)
+            assert subset_coverage(subs, g["heading"], self.FOOD[name.split("_")[0]]) == 1.0, name
+
+    def test_every_heading_cell_pair_covered(self):
+        for name in ("local", "extended"):
+            g = get_representation(name).feature_groups()
+            cells = [d for c in g["window_cells"] for d in c]
+            assert subset_coverage(structured_subsets(g), g["heading"], cells) == 1.0
+
+    def test_random_subsets_miss_most_pairs_on_large_reps(self):
+        """The problem the structure fixes, on the settings first planned (k=4, 128 tilings)."""
+        g = get_representation("local").feature_groups()
+        rnd = SubsetTileCoder(n_tilings=128, subset_size=4, n_dims=113, seed=0).subsets
+        assert subset_coverage(rnd, g["heading"], self.FOOD["local"]) < 0.5
+
+    def test_tiling_counts(self):
+        counts = {n: len(structured_subsets(get_representation(n).feature_groups()))
+                  for n in ("compact", "local", "extended")}
+        assert counts == {"compact": 55, "local": 78 + 25 + 64, "extended": 325 + 25 + 64}
+
+    def test_feature_groups_partition_the_features(self):
+        for name in ("local", "local_relative", "extended", "extended_relative"):
+            rep = get_representation(name)
+            g = rep.feature_groups()
+            window = sorted(d for c in g["window_cells"] for d in c)
+            assert sorted(window + g["global"]) == list(range(rep.state_dim))
+            assert set(g["heading"]) <= set(g["global"])
+
+    def test_heading_group_is_the_heading_one_hot(self):
+        from snake_rl.env.snake_env import UP, DOWN, LEFT_DIR, RIGHT_DIR
+        for name in ("compact", "local", "extended"):
+            rep = get_representation(name)
+            h = rep.feature_groups()["heading"]
+            for i, d in enumerate((UP, DOWN, LEFT_DIR, RIGHT_DIR)):
+                obs = {"snake": [(5, 5)], "food": (1, 1), "direction": d,
+                       "score": 0, "steps": 0, "grid_size": 10}
+                f = rep.get_state_features(obs)[h]
+                assert f[i] == 1.0 and f.sum() == 1.0, name
+
+    def test_ragged_subsets_padding_is_inert(self):
+        tc = SubsetTileCoder(n_dims=5, subsets=[[0, 1], [2, 3, 4]], max_size=2**20)
+        assert tc.n_tilings == 2 and tc.subsets.shape == (2, 3)
+        x = np.array([1.0, 0.0, 1.0, 0.0, 1.0])
+        # Changing a feature outside a tiling's subset never changes that tiling
+        y = x.copy()
+        y[4] = 0.0
+        assert tc.get_active_tiles(x, 0)[0] == tc.get_active_tiles(y, 0)[0]
+        assert tc.get_active_tiles(x, 0)[1] != tc.get_active_tiles(y, 0)[1]
+
+    def test_agent_alpha_divided_by_actual_tilings(self):
+        agent = TileCodingSarsaAgent(get_representation("local"), coder="subset",
+                                     subsets="structured", alpha=0.1, seed=0)
+        assert agent.n_tilings == 167
+        assert abs(agent.alpha - 0.1 / 167) < 1e-12
+
+    def test_structured_save_load_roundtrip(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        obs, _ = env.reset()
+        rep = get_representation("extended_relative")
+        agent = TileCodingSarsaAgent(rep, coder="subset", subsets="structured",
+                                     max_size=65536, seed=3)
+        agent.w = np.random.default_rng(0).normal(size=agent.w.shape).astype(np.float32)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            save_agent(agent, "s", d)
+            data = np.load(os.path.join(d, "s.npz"))
+            other = TileCodingSarsaAgent(rep, coder="subset", subsets=data["subsets"],
+                                         max_size=65536, seed=99)
+            load_agent_weights(other, "s", d)
+        assert np.allclose(agent.q_values(obs), other.q_values(obs))
 
 
 class TestTileCodingRepresentation:

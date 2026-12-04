@@ -13,6 +13,12 @@ The semi-gradient SARSA update rule:
 For terminal transitions (S' is terminal):
     w <- w + alpha * [R - q_hat(S, A; w)] * x(S, A)
 
+With optimizer="adam", the same semi-gradient is instead applied through
+Adam on a Huber loss (smooth L1, threshold 1), exactly as the neural agents
+are trained. The TD target is unchanged. This separates the effect of the
+optimizer and loss from the effect of the network when comparing linear
+SARSA with neural SARSA.
+
 Reference: Sutton & Barto (2018), Section 10.1
 """
 
@@ -36,7 +42,13 @@ class LinearSarsaAgent:
         Initial exploration rate (can be updated externally).
     seed : int or None
         Random seed for action selection.
+    optimizer : str
+        "sgd" (plain semi-gradient step, the default) or "adam" (Adam on a
+        Huber loss, with PyTorch's default betas and eps).
     """
+
+    ADAM_BETAS = (0.9, 0.999)
+    ADAM_EPS = 1e-8
 
     def __init__(
         self,
@@ -45,8 +57,12 @@ class LinearSarsaAgent:
         gamma: float = 0.95,
         epsilon: float = 1.0,
         seed: int = None,
+        optimizer: str = "sgd",
     ):
+        if optimizer not in ("sgd", "adam"):
+            raise ValueError(f"Unknown optimizer: {optimizer}")
         self.rep = representation
+        self.optimizer = optimizer
         self.alpha = alpha
         self.gamma = gamma
         self.epsilon = epsilon
@@ -54,6 +70,11 @@ class LinearSarsaAgent:
 
         # Initialize weights to small random values (breaks symmetry)
         self.w = self.rng.normal(0, 0.01, size=self.rep.feature_dim).astype(np.float32)
+
+        # Adam state
+        self._m = np.zeros_like(self.w)
+        self._v = np.zeros_like(self.w)
+        self._t = 0
 
         # Track for diagnostics
         self.td_errors: list[float] = []
@@ -127,9 +148,21 @@ class LinearSarsaAgent:
 
         td_error = td_target - q_current
 
-        # Semi-gradient update: w += alpha * td_error * gradient
-        # For linear FA, gradient of q_hat w.r.t. w is just x(s, a)
-        self.w += self.alpha * td_error * features
+        if self.optimizer == "sgd":
+            # Semi-gradient update: w += alpha * td_error * gradient
+            # For linear FA, gradient of q_hat w.r.t. w is just x(s, a)
+            self.w += self.alpha * td_error * features
+        else:
+            # Adam on the Huber loss of (q_hat - target): its gradient with
+            # respect to w is -clip(td_error, -1, 1) * x(s, a)
+            g = -float(np.clip(td_error, -1.0, 1.0)) * features
+            b1, b2 = self.ADAM_BETAS
+            self._t += 1
+            self._m = b1 * self._m + (1 - b1) * g
+            self._v = b2 * self._v + (1 - b2) * g * g
+            m_hat = self._m / (1 - b1 ** self._t)
+            v_hat = self._v / (1 - b2 ** self._t)
+            self.w -= (self.alpha * m_hat / (np.sqrt(v_hat) + self.ADAM_EPS)).astype(np.float32)
 
         self.td_errors.append(abs(td_error))
         return td_error
@@ -154,6 +187,6 @@ class LinearSarsaAgent:
 
     def __repr__(self) -> str:
         return (
-            f"LinearSarsaAgent(alpha={self.alpha}, gamma={self.gamma}, "
+            f"LinearSarsaAgent(optimizer={self.optimizer}, alpha={self.alpha}, gamma={self.gamma}, "
             f"epsilon={self.epsilon:.3f}, feature_dim={self.rep.feature_dim})"
         )

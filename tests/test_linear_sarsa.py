@@ -180,6 +180,66 @@ class TestLinearSarsaAgent:
         assert "0.01" in r
 
 
+class TestLinearSarsaAdam:
+    """Linear SARSA with Adam + Huber: same TD target, optimizer of the neural agents."""
+
+    def test_unknown_optimizer_rejected(self):
+        try:
+            LinearSarsaAgent(CompactRepresentation(), optimizer="rmsprop")
+        except ValueError:
+            return
+        raise AssertionError("expected ValueError")
+
+    def test_matches_torch_adam_on_huber_loss(self):
+        import torch
+        import torch.nn.functional as F
+        rep = CompactRepresentation()
+        agent = LinearSarsaAgent(rep, alpha=0.01, gamma=0.95, seed=0, optimizer="adam")
+        w = torch.tensor(agent.w.copy(), dtype=torch.float64, requires_grad=True)
+        opt = torch.optim.Adam([w], lr=0.01)
+        env = SnakeEnv(grid_size=10, seed=0)
+        obs, _ = env.reset()
+        rng = np.random.default_rng(0)
+        a = 0
+        for _ in range(100):
+            nobs, r, term, trunc, _ = env.step(a)
+            na = int(rng.integers(3))
+            x = torch.tensor(rep.get_features(obs, a), dtype=torch.float64)
+            with torch.no_grad():
+                target = r if term else r + 0.95 * float(
+                    w @ torch.tensor(rep.get_features(nobs, na), dtype=torch.float64))
+            loss = F.smooth_l1_loss(w @ x, torch.tensor(target, dtype=torch.float64))
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            agent.update(obs, a, r, nobs, na, term)
+            if term or trunc:
+                obs, _ = env.reset()
+                a = 0
+            else:
+                obs, a = nobs, na
+        assert np.max(np.abs(agent.w - w.detach().numpy())) < 1e-5
+
+    def test_large_td_errors_are_clipped(self):
+        """Huber loss: a huge TD error moves the weights no more than a TD error of 1."""
+        env = SnakeEnv(grid_size=10, seed=0)
+        obs, _ = env.reset()
+        a1 = LinearSarsaAgent(CompactRepresentation(), alpha=0.01, seed=0, optimizer="adam")
+        a2 = LinearSarsaAgent(CompactRepresentation(), alpha=0.01, seed=0, optimizer="adam")
+        q = a1.q_value(obs, 0)
+        a1.update(obs, 0, q + 1000.0, obs, 0, terminated=True)
+        a2.update(obs, 0, q + 1.0, obs, 0, terminated=True)
+        assert np.allclose(a1.w, a2.w)
+
+    def test_sgd_default_unchanged(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        obs, _ = env.reset()
+        agent = LinearSarsaAgent(CompactRepresentation(), alpha=0.1, seed=0)
+        w0 = agent.w.copy()
+        td = agent.update(obs, 1, 5.0, obs, 0, terminated=True)
+        assert np.allclose(agent.w, w0 + 0.1 * td * CompactRepresentation().get_features(obs, 1))
+
+
 # ============================================================
 # Training loop
 # ============================================================

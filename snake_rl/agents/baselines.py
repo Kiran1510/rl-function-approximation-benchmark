@@ -3,8 +3,12 @@ Baseline agents for the Snake environment.
 
 These provide reference points for evaluating learned policies:
     - RandomAgent: uniform random actions (lower bound)
-    - GreedyHeuristicAgent: hand-coded "go toward food, avoid danger" (upper reference)
+    - GreedyHeuristicAgent: hand-coded "go toward food, avoid danger"
+    - PlanningAgent: shortest path to food, only along moves that keep the
+      tail reachable (a much stronger reference for good play)
 """
+
+from collections import deque
 
 import numpy as np
 from snake_rl.env.snake_env import Action, _turn_left, _turn_right
@@ -40,8 +44,9 @@ class GreedyHeuristicAgent:
            (by Manhattan distance).
         3. If no action is safe (trapped), go straight as a last resort.
 
-    This is a strong baseline that represents what a simple rule-based
-    agent can achieve without any learning.
+    It shows what a simple rule-based agent achieves without learning. It
+    does not plan around its own body, so it usually dies by running into
+    itself; it is a weak baseline, not a measure of strong play.
     """
 
     def act(self, obs: dict) -> int:
@@ -98,6 +103,99 @@ class GreedyHeuristicAgent:
 
     def __repr__(self):
         return "GreedyHeuristicAgent()"
+
+
+class PlanningAgent:
+    """
+    Search-based player: shortest path to food, but only along moves after
+    which the snake can still reach its own tail.
+
+    For each safe relative action the move is simulated (the snake grows if
+    it eats). The action is a candidate if, afterwards, a path exists from
+    the new head to the new tail through free cells: following the tail is
+    always possible from there, so the snake cannot trap itself next turn.
+    Among candidates, it takes the one with the shortest path to the food
+    (breadth-first search around the body). If no move keeps the tail
+    reachable, it takes the safe move with the most reachable free cells.
+
+    No learning; used as a reference for strong play. It is greedy one step
+    ahead, so it can still die, and the environment's step limit caps its
+    score like everyone else's.
+    """
+
+    def act(self, obs: dict) -> int:
+        snake = [tuple(p) for p in obs["snake"]]
+        food = tuple(obs["food"])
+        direction = obs["direction"]
+        n = obs["grid_size"]
+        body = set(snake)
+        hx, hy = snake[0]
+
+        best, fallback = None, None
+        for action in (Action.STRAIGHT, Action.LEFT, Action.RIGHT):
+            dx, dy = GreedyHeuristicAgent._resolve_action(direction, action)
+            head = (hx + dx, hy + dy)
+            if not (0 <= head[0] < n and 0 <= head[1] < n) or head in body:
+                continue
+            new_snake = [head] + (snake if head == food else snake[:-1])
+            tail = new_snake[-1]
+            blocked = set(new_snake[:-1])           # body after the move, minus the tail
+            tail_ok = self._reachable(head, tail, blocked - {head}, n)
+            food_dist = 0 if head == food else self._distance(head, food, blocked - {head}, n)
+            if tail_ok:
+                key = (food_dist, action)           # nearest food first; ties: straight
+                if best is None or key < best[0]:
+                    best = (key, action)
+            area = self._area(head, blocked - {head}, n)
+            if fallback is None or area > fallback[0]:
+                fallback = (area, action)
+
+        if best is not None:
+            return best[1]
+        if fallback is not None:
+            return fallback[1]
+        return Action.STRAIGHT
+
+    @staticmethod
+    def _neighbors(cell, n):
+        x, y = cell
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < n and 0 <= ny < n:
+                yield (nx, ny)
+
+    @classmethod
+    def _distance(cls, start, goal, blocked, n) -> float:
+        """BFS path length from start to goal avoiding blocked cells (inf if none)."""
+        seen, frontier = {start}, deque([(start, 0)])
+        while frontier:
+            cell, d = frontier.popleft()
+            if cell == goal:
+                return d
+            for nb in cls._neighbors(cell, n):
+                if nb not in seen and (nb == goal or nb not in blocked):
+                    seen.add(nb)
+                    frontier.append((nb, d + 1))
+        return float("inf")
+
+    @classmethod
+    def _reachable(cls, start, goal, blocked, n) -> bool:
+        if start == goal:
+            return True
+        return cls._distance(start, goal, blocked, n) != float("inf")
+
+    @classmethod
+    def _area(cls, start, blocked, n) -> int:
+        """Number of free cells reachable from start."""
+        seen, frontier = {start}, deque([start])
+        while frontier:
+            for nb in cls._neighbors(frontier.popleft(), n):
+                if nb not in seen and nb not in blocked:
+                    seen.add(nb)
+                    frontier.append(nb)
+        return len(seen)
+
+    def __repr__(self):
+        return "PlanningAgent()"
 
 
 def evaluate_agent(agent, env, n_episodes: int = 100, verbose: bool = False) -> dict:

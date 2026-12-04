@@ -14,8 +14,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import numpy as np
 from snake_rl.env.snake_env import SnakeEnv
 from snake_rl.agents.baselines import (
-    RandomAgent, GreedyHeuristicAgent, evaluate_agent,
+    RandomAgent, GreedyHeuristicAgent, PlanningAgent, evaluate_agent,
 )
+from snake_rl.env.snake_env import _turn_left, _turn_right
 
 
 class TestRandomAgent:
@@ -112,6 +113,75 @@ class TestGreedyHeuristicAgent:
             action = agent.act(obs)
             obs, _, _, _, _ = env.step(action)
         assert env.done
+
+
+class TestPlanningAgent:
+
+    @staticmethod
+    def _after(obs, action):
+        """Snake body after taking `action` (None if the move is immediately fatal)."""
+        d = obs["direction"]
+        d = d if action == 0 else (_turn_left(d) if action == 1 else _turn_right(d))
+        snake = [tuple(p) for p in obs["snake"]]
+        head = (snake[0][0] + d[0], snake[0][1] + d[1])
+        n = obs["grid_size"]
+        if not (0 <= head[0] < n and 0 <= head[1] < n) or head in snake:
+            return None
+        return [head] + (snake if head == tuple(obs["food"]) else snake[:-1])
+
+    @staticmethod
+    def _tail_reachable(body, n):
+        """Independent flood fill: can the head reach the tail cell?"""
+        head, tail, blocked = body[0], body[-1], set(body[1:-1])
+        seen, stack = {head}, [head]
+        while stack:
+            x, y = stack.pop()
+            if (x, y) == tail:
+                return True
+            for nb in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if (0 <= nb[0] < n and 0 <= nb[1] < n and nb not in seen
+                        and (nb == tail or nb not in blocked)):
+                    seen.add(nb)
+                    stack.append(nb)
+        return head == tail
+
+    def test_returns_valid_action(self):
+        env = SnakeEnv(grid_size=10, seed=0)
+        obs, _ = env.reset()
+        assert PlanningAgent().act(obs) in (0, 1, 2)
+
+    def test_never_takes_a_fatal_move_when_a_safe_one_exists(self):
+        env = SnakeEnv(grid_size=8, max_steps_factor=3, seed=1)
+        agent = PlanningAgent()
+        for _ in range(3):
+            obs, _ = env.reset()
+            while not env.done:
+                a = agent.act(obs)
+                if any(self._after(obs, b) is not None for b in range(3)):
+                    assert self._after(obs, a) is not None
+                obs, _, _, _, _ = env.step(a)
+
+    def test_keeps_tail_reachable_when_possible(self):
+        env = SnakeEnv(grid_size=8, max_steps_factor=3, seed=2)
+        agent = PlanningAgent()
+        checked = 0
+        for _ in range(3):
+            obs, _ = env.reset()
+            while not env.done:
+                a = agent.act(obs)
+                options = [self._after(obs, b) for b in range(3)]
+                if any(o is not None and self._tail_reachable(o, 8) for o in options):
+                    assert self._tail_reachable(options[a], 8)
+                    checked += 1
+                obs, _, _, _, _ = env.step(a)
+        assert checked > 50
+
+    def test_beats_greedy_heuristic(self):
+        greedy = evaluate_agent(GreedyHeuristicAgent(),
+                                SnakeEnv(grid_size=10, max_steps_factor=3, seed=10_000), n_episodes=15)
+        planning = evaluate_agent(PlanningAgent(),
+                                  SnakeEnv(grid_size=10, max_steps_factor=3, seed=10_000), n_episodes=15)
+        assert planning["mean_score"] > 1.3 * greedy["mean_score"]
 
 
 class TestEvaluateAgent:

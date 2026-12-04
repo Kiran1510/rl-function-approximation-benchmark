@@ -2,19 +2,28 @@
 State representation extractors for the Snake environment.
 
 Each extractor converts the raw observation dict from SnakeEnv into a
-numerical feature vector. The three representations increase in complexity:
+numerical feature vector. There are three base representations, each in two
+frames: the absolute grid frame (up/down/left/right) and the snake's heading
+frame (ahead/behind/left/right). The two versions of each pair carry the same
+information and differ only in the frame of the frame-dependent features.
 
-1.  CompactRepresentation (11 features) — binary danger/direction/food signals
-1b. CompactRelativeRepresentation (11 features) — Compact with food direction
-    in the heading frame (diagnostic for the absolute-vs-relative frame)
-2.  LocalNeighborhoodRepresentation (109 features) — 5x5 grid window + metadata
-3.  ExtendedRepresentation (126 features) — local window + continuous distances
+1.  CompactRepresentation (11) — binary danger/direction/food signals
+1b. CompactRelativeRepresentation (11) — Compact, food direction in the heading frame
+2.  LocalNeighborhoodRepresentation (113) — 5x5 grid window + food direction
+    + length bucket + heading
+2b. LocalRelativeRepresentation (113) — Local with the window and food
+    direction rotated into the heading frame
+3.  ExtendedRepresentation (126) — local window + continuous distances
+3b. ExtendedRelativeRepresentation (126) — Extended with the window, food
+    direction, body distances and wall distances in the heading frame
 
 All extractors expose:
     - get_state_features(obs) -> np.ndarray  (state-only, for neural net)
     - get_features(obs, action) -> np.ndarray (state-action, for linear methods)
     - state_dim: int  (dimensionality of state features)
     - feature_dim: int (dimensionality of state-action features)
+
+Every feature lies in [0, 1].
 """
 
 import numpy as np
@@ -55,6 +64,16 @@ class BaseRepresentation(ABC):
         """Dimensionality of state-action feature vector (for linear methods)."""
         return self.state_dim * self.n_actions
 
+    def feature_groups(self) -> dict:
+        """Index groups used to build structured tile-coding subsets.
+
+        Returns a dict with
+            "window_cells": list of index lists, one per window cell (empty if none)
+            "heading":      indices of the absolute heading one-hot
+            "global":       every index outside the window
+        """
+        return {"window_cells": [], "heading": [], "global": list(range(self.state_dim))}
+
     def get_features(self, obs: dict, action: int) -> np.ndarray:
         """
         Extract state-action features using one-hot action stacking.
@@ -87,6 +106,83 @@ class BaseRepresentation(ABC):
 
 
 # ============================================================
+# Frame helpers shared by the representations
+# ============================================================
+
+ABSOLUTE_DIRS = ((0, -1), (0, 1), (-1, 0), (1, 0))   # up, down, left, right
+
+
+def frame_dirs(direction: tuple, relative: bool) -> tuple:
+    """The four scan directions of a frame, as unit vectors.
+
+    Absolute frame: up, down, left, right.
+    Heading frame:  ahead, behind, left, right of the current heading
+    (left of (dx, dy) is (dy, -dx), as in snake_env._turn_left).
+    When heading up, the two frames coincide.
+    """
+    if not relative:
+        return ABSOLUTE_DIRS
+    dx, dy = direction
+    return ((dx, dy), (-dx, -dy), (dy, -dx), (-dy, dx))
+
+
+def food_direction(head: tuple, food: tuple, direction: tuple, relative: bool) -> list:
+    """Four binary food indicators in the chosen frame (up to two are active)."""
+    vx, vy = food[0] - head[0], food[1] - head[1]
+    return [1.0 if vx * fx + vy * fy > 0 else 0.0
+            for fx, fy in frame_dirs(direction, relative)]
+
+
+def heading_one_hot(direction: tuple) -> list:
+    """Absolute heading as a one-hot over up, down, left, right."""
+    return [1.0 if direction == d else 0.0 for d in ABSOLUTE_DIRS]
+
+
+def window_features(head: tuple, food: tuple, direction: tuple, snake_set: set,
+                    grid_size: int, half_w: int, relative: bool) -> list:
+    """Square window around the head, each cell one-hot as [empty, food, wall, body].
+
+    Absolute frame: rows run from up to down and columns from left to right.
+    Heading frame: rows run from ahead to behind and columns from the snake's
+    left to its right, so the window turns with the snake. When heading up,
+    the two frames give identical windows.
+    """
+    hx, hy = head
+    if relative:
+        fx, fy = direction                  # ahead
+        lx, ly = direction[1], -direction[0]  # left of the heading
+        cells = [(hx + f * fx + l * lx, hy + f * fy + l * ly)
+                 for f in range(half_w, -half_w - 1, -1)
+                 for l in range(half_w, -half_w - 1, -1)]
+    else:
+        cells = [(hx + wx, hy + wy)
+                 for wy in range(-half_w, half_w + 1)
+                 for wx in range(-half_w, half_w + 1)]
+    out = []
+    for cx, cy in cells:
+        if cx < 0 or cx >= grid_size or cy < 0 or cy >= grid_size:
+            out.extend((0.0, 0.0, 1.0, 0.0))     # wall
+        elif (cx, cy) == food:
+            out.extend((0.0, 1.0, 0.0, 0.0))     # food
+        elif (cx, cy) in snake_set and (cx, cy) != head:
+            out.extend((0.0, 0.0, 0.0, 1.0))     # body
+        else:
+            out.extend((1.0, 0.0, 0.0, 0.0))     # empty
+    return out
+
+
+def length_bucket(length: int) -> list:
+    """One-hot snake length over [1-5, 6-10, 11-20, 21-50, 51+]."""
+    return [
+        1.0 if length <= 5 else 0.0,
+        1.0 if 6 <= length <= 10 else 0.0,
+        1.0 if 11 <= length <= 20 else 0.0,
+        1.0 if 21 <= length <= 50 else 0.0,
+        1.0 if length > 50 else 0.0,
+    ]
+
+
+# ============================================================
 # Representation 1: Compact Features (~11 dimensions)
 # ============================================================
 
@@ -106,6 +202,9 @@ class CompactRepresentation(BaseRepresentation):
     @property
     def state_dim(self) -> int:
         return 11
+
+    def feature_groups(self) -> dict:
+        return {"window_cells": [], "heading": [3, 4, 5, 6], "global": list(range(11))}
 
     def get_state_features(self, obs: dict) -> np.ndarray:
         snake = obs["snake"]
@@ -211,114 +310,102 @@ class CompactRelativeRepresentation(CompactRepresentation):
 
 
 # ============================================================
-# Representation 2: Local Neighborhood (~109 dimensions)
+# Representation 2: Local Neighborhood (113 dimensions)
 # ============================================================
 
 class LocalNeighborhoodRepresentation(BaseRepresentation):
     """
     Local grid window centered on the snake's head.
 
-    Features:
+    Features (in order):
         - 5x5 window, each cell one-hot encoded as [empty, food, wall, body]
           → 5 * 5 * 4 = 100 features
         - Food direction (4 binary): up, down, left, right
         - Snake length bucket (5 binary): one-hot for length ranges
           [1-5, 6-10, 11-20, 21-50, 51+]
+        - Heading (4 binary, one-hot): up, down, left, right
 
-    Total: 100 + 4 + 5 = 109 features.
+    Total: 100 + 4 + 5 + 4 = 113 features.
 
-    The window is oriented in absolute coordinates (not relative to heading)
-    so that spatial patterns are consistent regardless of direction.
+    The window and food direction are in absolute grid coordinates. The
+    heading one-hot makes the frame explicit, so this representation and
+    LocalRelativeRepresentation carry the same information.
     """
+
+    relative = False
 
     def __init__(self, window_size: int = 5, n_actions: int = 3):
         super().__init__(n_actions)
         self.window_size = window_size
         self.half_w = window_size // 2
-        # 4 categories per cell + 4 food direction + 5 length buckets
-        self._state_dim = window_size * window_size * 4 + 4 + 5
+        # 4 categories per cell + 4 food direction + 5 length buckets + 4 heading
+        self._state_dim = window_size * window_size * 4 + 4 + 5 + 4
 
     @property
     def state_dim(self) -> int:
         return self._state_dim
 
+    def feature_groups(self) -> dict:
+        n_window = self.window_size * self.window_size * 4
+        return {
+            "window_cells": [list(range(c, c + 4)) for c in range(0, n_window, 4)],
+            "heading": list(range(n_window + 9, n_window + 13)),
+            "global": list(range(n_window, self._state_dim)),
+        }
+
     def get_state_features(self, obs: dict) -> np.ndarray:
         snake = obs["snake"]
-        food = obs["food"]
-        grid_size = obs["grid_size"]
-
-        head_x, head_y = snake[0]
+        head, food, direction = tuple(snake[0]), obs["food"], obs["direction"]
         snake_set = set(map(tuple, snake))
 
-        features = []
-
-        # 5x5 window centered on head
-        for wy in range(-self.half_w, self.half_w + 1):
-            for wx in range(-self.half_w, self.half_w + 1):
-                cell_x = head_x + wx
-                cell_y = head_y + wy
-
-                # Determine cell type
-                is_empty = 0.0
-                is_food = 0.0
-                is_wall = 0.0
-                is_body = 0.0
-
-                if cell_x < 0 or cell_x >= grid_size or cell_y < 0 or cell_y >= grid_size:
-                    is_wall = 1.0
-                elif (cell_x, cell_y) == food:
-                    is_food = 1.0
-                elif (cell_x, cell_y) in snake_set and (cell_x, cell_y) != (head_x, head_y):
-                    is_body = 1.0
-                else:
-                    is_empty = 1.0
-
-                features.extend([is_empty, is_food, is_wall, is_body])
-
-        # Food direction
-        food_x, food_y = food
-        features.append(1.0 if food_y < head_y else 0.0)  # up
-        features.append(1.0 if food_y > head_y else 0.0)  # down
-        features.append(1.0 if food_x < head_x else 0.0)  # left
-        features.append(1.0 if food_x > head_x else 0.0)  # right
-
-        # Snake length bucket (one-hot)
-        length = len(snake)
-        length_buckets = [
-            1.0 if length <= 5 else 0.0,
-            1.0 if 6 <= length <= 10 else 0.0,
-            1.0 if 11 <= length <= 20 else 0.0,
-            1.0 if 21 <= length <= 50 else 0.0,
-            1.0 if length > 50 else 0.0,
-        ]
-        features.extend(length_buckets)
-
+        features = window_features(head, food, direction, snake_set, obs["grid_size"],
+                                   self.half_w, self.relative)
+        features += food_direction(head, food, direction, self.relative)
+        features += length_bucket(len(snake))
+        features += heading_one_hot(direction)
         return np.array(features, dtype=np.float32)
 
 
+class LocalRelativeRepresentation(LocalNeighborhoodRepresentation):
+    """
+    Local, with the window and food direction in the snake's heading frame.
+
+    Same 113 features in the same order, except that the 5x5 window turns
+    with the snake (rows ahead→behind, columns left→right of the heading) and
+    the food bits are ahead/behind/left/right. The absolute heading one-hot
+    is kept, so the information content matches LocalNeighborhoodRepresentation
+    and only the frame differs.
+    """
+
+    relative = True
+
+
 # ============================================================
-# Representation 3: Extended Features (~163 dimensions)
+# Representation 3: Extended Features (126 dimensions)
 # ============================================================
 
 class ExtendedRepresentation(BaseRepresentation):
     """
     Rich feature set combining local neighborhood with continuous features.
 
-    Features:
+    Features (in order):
         - Local neighborhood (5x5 one-hot): 100 features
         - Food direction (4 binary): 4 features
         - Snake length bucket (5 one-hot): 5 features
         - Normalized Manhattan distance to food: 1 feature
-        - Distance to nearest body segment in each of 4 cardinal
-          directions (normalized, 0 if none): 4 features
-        - Distance to nearest wall in each of 4 cardinal directions
-          (normalized): 4 features
+        - Distance to nearest body segment in each of 4 directions,
+          divided by grid_size; 1.0 if there is no body that way: 4 features
+        - Distance to nearest wall in each of 4 directions (normalized): 4 features
         - Normalized snake length: 1 feature
-        - Current direction (one-hot): 4 features
+        - Current direction (one-hot, absolute): 4 features
         - Danger signals (straight, left, right): 3 features
           (redundant with window, but explicit for linear model)
 
-    Total: 100 + 4 + 5 + 1 + 4 + 4 + 1 + 4 + 3 = 126 features
+    Total: 100 + 4 + 5 + 1 + 4 + 4 + 1 + 4 + 3 = 126 features.
+
+    The window, food direction and the 4-direction distances are in the
+    absolute frame (up, down, left, right); ExtendedRelativeRepresentation
+    gives the same features in the heading frame.
 
     Additionally, if polynomial interactions are desired, they can be
     added via the `include_interactions` flag, which adds degree-2
@@ -327,6 +414,8 @@ class ExtendedRepresentation(BaseRepresentation):
 
     Total with interactions: 126 + 12 = 138 features.
     """
+
+    relative = False
 
     def __init__(
         self,
@@ -347,88 +436,62 @@ class ExtendedRepresentation(BaseRepresentation):
     def state_dim(self) -> int:
         return self._state_dim
 
+    def feature_groups(self) -> dict:
+        n_window = self.window_size * self.window_size * 4
+        heading_start = n_window + 4 + 5 + 1 + 4 + 4 + 1
+        return {
+            "window_cells": [list(range(c, c + 4)) for c in range(0, n_window, 4)],
+            "heading": list(range(heading_start, heading_start + 4)),
+            "global": list(range(n_window, self._state_dim)),
+        }
+
     def get_state_features(self, obs: dict) -> np.ndarray:
         snake = obs["snake"]
         food = obs["food"]
         direction = obs["direction"]
         grid_size = obs["grid_size"]
 
-        head_x, head_y = snake[0]
+        head = tuple(snake[0])
+        head_x, head_y = head
         dx, dy = direction
         snake_set = set(map(tuple, snake))
         max_dist = grid_size * 2  # max Manhattan distance for normalization
+        dirs = frame_dirs(direction, self.relative)
 
-        features = []
-
-        # --- Local neighborhood (same as LocalNeighborhoodRepresentation) ---
-        for wy in range(-self.half_w, self.half_w + 1):
-            for wx in range(-self.half_w, self.half_w + 1):
-                cell_x = head_x + wx
-                cell_y = head_y + wy
-
-                is_empty = 0.0
-                is_food = 0.0
-                is_wall = 0.0
-                is_body = 0.0
-
-                if cell_x < 0 or cell_x >= grid_size or cell_y < 0 or cell_y >= grid_size:
-                    is_wall = 1.0
-                elif (cell_x, cell_y) == food:
-                    is_food = 1.0
-                elif (cell_x, cell_y) in snake_set and (cell_x, cell_y) != (head_x, head_y):
-                    is_body = 1.0
-                else:
-                    is_empty = 1.0
-
-                features.extend([is_empty, is_food, is_wall, is_body])
+        # --- Local neighborhood ---
+        features = window_features(head, food, direction, snake_set, grid_size,
+                                   self.half_w, self.relative)
 
         # --- Food direction (4 binary) ---
-        food_x, food_y = food
-        food_up = 1.0 if food_y < head_y else 0.0
-        food_down = 1.0 if food_y > head_y else 0.0
-        food_left = 1.0 if food_x < head_x else 0.0
-        food_right = 1.0 if food_x > head_x else 0.0
-        features.extend([food_up, food_down, food_left, food_right])
+        foods = food_direction(head, food, direction, self.relative)
+        features += foods
 
         # --- Snake length bucket (5 one-hot) ---
         length = len(snake)
-        features.extend([
-            1.0 if length <= 5 else 0.0,
-            1.0 if 6 <= length <= 10 else 0.0,
-            1.0 if 11 <= length <= 20 else 0.0,
-            1.0 if 21 <= length <= 50 else 0.0,
-            1.0 if length > 50 else 0.0,
-        ])
+        features += length_bucket(length)
 
         # --- Normalized Manhattan distance to food ---
+        food_x, food_y = food
         manhattan = abs(food_x - head_x) + abs(food_y - head_y)
         features.append(manhattan / max_dist)
 
-        # --- Distance to nearest body in each cardinal direction ---
-        for scan_dx, scan_dy in [(0, -1), (0, 1), (-1, 0), (1, 0)]:
+        # --- Distance to nearest body in each direction (1.0 if none) ---
+        for scan_dx, scan_dy in dirs:
             dist = self._scan_for_body(
                 head_x, head_y, scan_dx, scan_dy, snake_set, grid_size
             )
-            features.append(dist / grid_size if dist > 0 else 0.0)
+            features.append(dist / grid_size if dist > 0 else 1.0)
 
-        # --- Distance to nearest wall in each cardinal direction ---
-        # Up: head_y steps to y=0
-        features.append(head_y / (grid_size - 1))
-        # Down: (grid_size - 1 - head_y) steps to y=grid_size-1
-        features.append((grid_size - 1 - head_y) / (grid_size - 1))
-        # Left: head_x steps to x=0
-        features.append(head_x / (grid_size - 1))
-        # Right: (grid_size - 1 - head_x) steps to x=grid_size-1
-        features.append((grid_size - 1 - head_x) / (grid_size - 1))
+        # --- Distance to nearest wall in each direction ---
+        for scan_dx, scan_dy in dirs:
+            features.append(self._wall_distance(head_x, head_y, scan_dx, scan_dy, grid_size)
+                            / (grid_size - 1))
 
         # --- Normalized snake length ---
         features.append(length / (grid_size * grid_size))
 
-        # --- Current direction (one-hot) ---
-        features.append(1.0 if direction == (0, -1) else 0.0)  # up
-        features.append(1.0 if direction == (0, 1) else 0.0)   # down
-        features.append(1.0 if direction == (-1, 0) else 0.0)  # left
-        features.append(1.0 if direction == (1, 0) else 0.0)   # right
+        # --- Current direction (one-hot, absolute) ---
+        features += heading_one_hot(direction)
 
         # --- Danger signals (straight, left, right) ---
         straight_pos = (head_x + dx, head_y + dy)
@@ -446,12 +509,22 @@ class ExtendedRepresentation(BaseRepresentation):
         if self.include_interactions:
             # Danger × food direction interactions (3 × 4 = 12 terms)
             dangers = [danger_straight, danger_left, danger_right]
-            foods = [food_up, food_down, food_left, food_right]
             for d in dangers:
                 for f in foods:
                     features.append(d * f)
 
         return np.array(features, dtype=np.float32)
+
+    @staticmethod
+    def _wall_distance(hx: int, hy: int, dx: int, dy: int, grid_size: int) -> int:
+        """Cells between the head and the wall in direction (dx, dy)."""
+        if dx == 1:
+            return grid_size - 1 - hx
+        if dx == -1:
+            return hx
+        if dy == 1:
+            return grid_size - 1 - hy
+        return hy
 
     @staticmethod
     def _scan_for_body(
@@ -483,6 +556,20 @@ class ExtendedRepresentation(BaseRepresentation):
         return 0.0
 
 
+class ExtendedRelativeRepresentation(ExtendedRepresentation):
+    """
+    Extended, with the frame-dependent features in the snake's heading frame.
+
+    Same 126 features in the same order. The 5x5 window turns with the snake,
+    the food bits are ahead/behind/left/right, and the body and wall distances
+    are measured ahead, behind, left and right of the heading. The absolute
+    heading one-hot is kept, so the information content matches
+    ExtendedRepresentation and only the frame differs.
+    """
+
+    relative = True
+
+
 # ============================================================
 # Registry for easy access
 # ============================================================
@@ -491,7 +578,9 @@ REPRESENTATIONS = {
     "compact": CompactRepresentation,
     "compact_relative": CompactRelativeRepresentation,
     "local": LocalNeighborhoodRepresentation,
+    "local_relative": LocalRelativeRepresentation,
     "extended": ExtendedRepresentation,
+    "extended_relative": ExtendedRelativeRepresentation,
     "extended_interactions": lambda n_actions=3: ExtendedRepresentation(
         n_actions=n_actions, include_interactions=True
     ),
@@ -505,8 +594,8 @@ def get_representation(name: str, **kwargs) -> BaseRepresentation:
     Parameters
     ----------
     name : str
-        One of 'compact', 'compact_relative', 'local', 'extended',
-        'extended_interactions'.
+        One of 'compact', 'compact_relative', 'local', 'local_relative',
+        'extended', 'extended_relative', 'extended_interactions'.
 
     Returns
     -------

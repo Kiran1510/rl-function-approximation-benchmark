@@ -26,7 +26,7 @@ Both are the same 33-weight linear model with identical hyperparameters. The onl
 - Linear SARSA with heading-relative food features scores 25.15, ahead of a 36k-parameter Double DQN trained on the same information (22.96), and trains about 30× faster.
 - With the same information in board coordinates, it scores 0.75. A linear model can't learn that "food is to the west" means turn left when heading north but turn right when heading south. That's the textbook limitation that linear models can't represent interactions between features (Sutton & Barto, §9.5); the experiment shows how much it costs.
 - Tile coding does well on the small representations and poorly on the large ones (22.7 → 3.2 → 1.3), because of how my tile coder handles binary features.
-- The DQN performs well on every representation. DQN on the Extended features is the best agent overall and the only one that clearly beats a hand-written greedy heuristic (32.2 vs 26.4 under greedy play, on the same games).
+- The DQN performs well on every representation. DQN on the Extended features is the best agent overall and the only one that clearly beats a hand-written greedy heuristic (32.2 vs 26.4 under greedy play, on the same environment seeds).
 
 ## Setup
 
@@ -65,7 +65,7 @@ For a fairer comparison with the heuristic, I also took the final weights of eac
 | Tile coding | 25.85 | 26.48 | 3.26 | 1.21 |
 | Double DQN | 27.66 | 27.40 | 24.71 | 32.21 |
 
-On the same 500 games, a hand-coded greedy heuristic (move toward the food unless that move is fatal) scores 26.42, and a random agent scores 0.11. The heuristic is a weak baseline: it dies by running into itself in 99% of games.
+On the same environment seeds, a hand-coded greedy heuristic (move toward the food unless that move is fatal) scores 26.42, and a random agent scores 0.11. The heuristic is a weak baseline: it dies by running into itself in 99% of games.
 
 ![Learning curves](figures/comparison_by_representation.png)
 
@@ -123,7 +123,7 @@ Seed 0 of each configuration, playing greedily. Each clip shows 3 games, cut off
 - Compact-relative was added after I saw linear SARSA fail on Compact, specifically to test the frame-of-reference explanation. It is a diagnostic rather than part of the original design.
 - Hyperparameters were not tuned per combination. Apart from the number of tilings for tile coding, each learner uses a single setting across all four representations, including one linear step size despite the tenfold difference in feature norms.
 - On the binary representations, my tile coder acts as a hashed lookup table (see above), so those results say more about a lookup table than about tile coding in general.
-- Training scores are the mean over each seed's last 1,000 episodes; greedy scores are 100 games per seed, with every policy (baselines included) playing the same 500 games. Both are reported as mean ± sample std across the 5 seeds. The full numbers with error bars are in the [paper](paper/main.pdf) and in `results/evaluation_*.txt`.
+- Training scores are the mean over each seed's last 1,000 episodes; greedy scores are 100 games per seed, with every policy (baselines included) playing on the same environment seeds. Both are reported as mean ± sample std across the 5 seeds. The full numbers with error bars are in the [paper](paper/main.pdf) and in `results/evaluation_*.txt`.
 
 ## Running it
 

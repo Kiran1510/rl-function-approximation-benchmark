@@ -1,10 +1,12 @@
 """
-Tests for the experiment runner's interruption handling (scripts/run_experiments.py).
+Tests for the experiment runner (scripts/run_experiments.py): interruption
+handling, the step-size sweep and selection, and agent construction.
 
 Run with: python tests/test_run_experiments.py
 """
 
 import glob
+import json
 import os
 import sys
 import tempfile
@@ -19,18 +21,18 @@ import run_experiments as rx
 from snake_rl.utils.experiment import load_results
 
 
-def _run(res, w, n_episodes=5, n_seeds=3, resume=False):
+def _run(res, w, n_episodes=5, n_seeds=3, resume=False, alpha=0.01):
     rx.run_all(["linear"], ["compact"], n_episodes=n_episodes, n_seeds=n_seeds,
-               resume=resume, jobs=1, results_dir=res, weights_dir=w)
+               resume=resume, jobs=1, results_dir=res, weights_dir=w, alpha=alpha)
 
 
 def _train_calls(fn):
     """Run fn() while recording which seeds _train_one trains."""
     calls, orig = [], rx._train_one
 
-    def spy(algo, rep, config, seed, *args, **kwargs):
+    def spy(job, config, seed, *args, **kwargs):
         calls.append(seed)
-        return orig(algo, rep, config, seed, *args, **kwargs)
+        return orig(job, config, seed, *args, **kwargs)
 
     rx._train_one = spy
     try:
@@ -97,6 +99,86 @@ class TestResume:
             res, w = os.path.join(d, "results"), os.path.join(d, "weights")
             _run(res, w)
             assert _train_calls(lambda: _run(res, w)) == [0, 1, 2]
+
+
+class TestSweepAndSelection:
+
+    def test_sweep_runs_every_grid_value_on_sweep_seeds(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, w = os.path.join(d, "sweep"), os.path.join(d, "wsweep")
+            calls = _train_calls(lambda: rx.run_all(
+                ["linear"], ["compact"], n_episodes=3, n_seeds=2, jobs=1,
+                results_dir=res, weights_dir=w, stage="sweep"))
+            grid = rx.ALPHA_GRID["linear"]
+            assert sorted(calls) == sorted([100, 101] * len(grid))
+            for a in grid:
+                assert os.path.exists(rx.result_path("linear", "compact", res, a))
+                assert load_results(rx.result_path("linear", "compact", res, a)).config.alpha == a
+
+    def test_select_picks_best_greedy_alpha(self):
+        with tempfile.TemporaryDirectory() as d:
+            res, w = os.path.join(d, "sweep"), os.path.join(d, "w")
+            out = os.path.join(d, "tuned.json")
+            rx.run_all(["linear"], ["compact_relative"], n_episodes=30, n_seeds=1, jobs=1,
+                       results_dir=res, weights_dir=w, stage="sweep")
+            tuned = rx.select_alphas(res, out, w, jobs=1, episodes=3)
+            saved = rx.load_tuned_alphas(out)
+            greedy = saved["_greedy_scores"]["linear"]["compact_relative"]
+            assert set(greedy) == {f"{a:g}" for a in rx.ALPHA_GRID["linear"]}
+            best = max(greedy, key=greedy.get)
+            assert f"{tuned['linear']['compact_relative']:g}" == best
+            assert saved["linear"]["compact_relative"] == tuned["linear"]["compact_relative"]
+            assert "_training_scores_last_1000" in saved
+
+    def test_final_stage_uses_tuned_alpha(self):
+        with tempfile.TemporaryDirectory() as d:
+            tuned = os.path.join(d, "tuned.json")
+            with open(tuned, "w") as f:
+                json.dump({"linear": {"compact": 0.003}}, f)
+            jobs = rx.build_jobs(["linear"], ["compact"], "final", tuned_path=tuned)
+            assert jobs == [("linear", "compact", 0.003, None)]
+
+    def test_final_stage_without_tuned_alpha_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "none.json")
+            try:
+                rx.build_jobs(["linear"], ["compact"], "final", tuned_path=missing)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("expected SystemExit")
+            jobs = rx.build_jobs(["linear"], ["compact"], "final", default_alpha=True,
+                                 tuned_path=missing)
+            assert jobs[0][2] == rx.ALGO_CONFIGS["linear"]["alpha"]
+
+    def test_changed_alpha_retrains(self):
+        """A finished config is not reused when the step size changes."""
+        with tempfile.TemporaryDirectory() as d:
+            res, w = os.path.join(d, "results"), os.path.join(d, "weights")
+            _run(res, w, alpha=0.01)
+            calls = _train_calls(lambda: _run(res, w, alpha=0.003, resume=True))
+            assert calls == [0, 1, 2]
+
+    def test_tile_subset_uses_structured_subsets(self):
+        env = rx.make_env(1000)
+        config = rx.make_config("tile_subset", "local", 10, 1, 0.1)
+        agent = rx.make_agent("tile_subset", rx.REPRESENTATIONS["local"](), config, 0, env)
+        assert agent.n_tilings == 78 + 25 + 64   # global pairs + heading x cell + window triples
+
+    def test_linear_adam_uses_adam(self):
+        env = rx.make_env(1000)
+        config = rx.make_config("linear_adam", "compact", 10, 1, 0.001)
+        agent = rx.make_agent("linear_adam", rx.REPRESENTATIONS["compact"](), config, 0, env)
+        assert agent.optimizer == "adam"
+
+    def test_every_learner_and_representation_builds(self):
+        env = rx.make_env(1000)
+        for algo in rx.ALGO_IDS:
+            for rep in rx.REPRESENTATIONS:
+                config = rx.make_config(algo, rep, 10, 1, rx.ALGO_CONFIGS[algo]["alpha"])
+                agent = rx.make_agent(algo, rx.REPRESENTATIONS[rep](), config, 0, env)
+                obs, _ = env.reset()
+                assert agent.act(obs) in (0, 1, 2)
 
 
 def run_all_tests():

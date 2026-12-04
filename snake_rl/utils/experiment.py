@@ -99,14 +99,20 @@ class RunLogger:
         }
 
     def to_dict(self) -> dict:
-        """Serialize all logged data to a dictionary."""
+        """Serialize all logged data to a dictionary.
+
+        Floats are rounded to the precision they carry: episode rewards are
+        sums of multiples of 0.1, epsilon follows a fixed schedule, and wall
+        times only need tenths of a second. This removes accumulated float
+        noise and keeps the saved files about three times smaller.
+        """
         return {
             "scores": self.scores,
-            "rewards": self.rewards,
+            "rewards": [round(r, 2) for r in self.rewards],
             "steps": self.steps,
-            "epsilons": self.epsilons,
+            "epsilons": [round(e, 6) for e in self.epsilons],
             "causes": self.causes,
-            "wall_times": self.wall_times,
+            "wall_times": [round(t, 1) for t in self.wall_times],
         }
 
     @classmethod
