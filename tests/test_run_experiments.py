@@ -109,7 +109,7 @@ class TestSweepAndSelection:
             calls = _train_calls(lambda: rx.run_all(
                 ["linear"], ["compact"], n_episodes=3, n_seeds=2, jobs=1,
                 results_dir=res, weights_dir=w, stage="sweep"))
-            grid = rx.ALPHA_GRID["linear"]
+            grid = rx.alpha_grid("linear", "compact")
             assert sorted(calls) == sorted([100, 101] * len(grid))
             for a in grid:
                 assert os.path.exists(rx.result_path("linear", "compact", res, a))
@@ -129,6 +129,19 @@ class TestSweepAndSelection:
             assert f"{tuned['linear']['compact_relative']:g}" == best
             assert saved["linear"]["compact_relative"] == tuned["linear"]["compact_relative"]
             assert "_training_scores_last_1000" in saved
+
+    def test_alpha_grid_includes_extensions(self):
+        for algo, by_rep in rx.ALPHA_EXTENSIONS.items():
+            for rep, extra in by_rep.items():
+                grid = rx.alpha_grid(algo, rep)
+                assert extra in grid and len(grid) == len(rx.ALPHA_GRID[algo]) + 1
+                # one step past an edge, never inside the original grid
+                assert extra < min(rx.ALPHA_GRID[algo]) or extra > max(rx.ALPHA_GRID[algo])
+        assert rx.alpha_grid("linear", "local") == rx.ALPHA_GRID["linear"]
+
+    def test_sweep_jobs_use_extended_grid(self):
+        jobs = rx.build_jobs(["dqn"], ["extended"], "sweep")
+        assert sorted(j[2] for j in jobs) == rx.alpha_grid("dqn", "extended")
 
     def test_final_stage_uses_tuned_alpha(self):
         with tempfile.TemporaryDirectory() as d:

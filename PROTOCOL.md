@@ -1,6 +1,6 @@
 # Experimental protocol
 
-Fixed on 2026-12-04, before the step-size sweep was started. Any change made after that point is listed under "Deviations" at the end, with its reason.
+Fixed on 2026-12-04, before the step-size sweep was started. Any change made after that point is listed under "Deviations" at the end, with its reason and the time it was decided.
 
 ## Question
 
@@ -89,4 +89,21 @@ Primary comparisons, one per question (the first question gets two), tested as a
 
 ## Deviations
 
-None so far.
+### Deviation 1: one-step extension of the step-size grid (2026-12-04, before the final runs)
+
+What happened: the sweep finished at about 11:00 and the first selection put 29 of the 36 choices at an edge of their grid. In about 20 of them the score kept improving toward the edge, including configurations in three of the four primary comparisons (neural SARSA and Double DQN on the large representations for P3, subset tiles on Local for P4, linear SARSA with Adam on Local-relative).
+
+Rule, fixed before any extension run: for every configuration whose selected step size is at an edge of its grid and whose greedy selection score beats the adjacent grid value by more than 2 points, sweep one more value past that edge (the next value in the 1-3 sequence: e.g. 0.0001 to 0.00003, 0.3 to 1.0) on the same sweep seeds (100, 101), and select again with the same rule over the extended grid. One step only: if the new value wins, it is used even though it is again at an edge.
+
+This applies to 19 configurations, listed in `ALPHA_EXTENSIONS` in `scripts/run_experiments.py`:
+
+| Learner | Extended configurations (new value) |
+| --- | --- |
+| linear | compact (0.0001) |
+| linear_adam | compact_relative (0.03), local_relative (0.00003), extended (0.00003) |
+| tile_joint | compact_relative (0.003) |
+| tile_subset | compact_relative (0.003), local (1.0), local_relative (1.0) |
+| nsarsa | compact (0.003), compact_relative (0.003), local, extended, extended_relative (0.00003) |
+| dqn | compact_relative (0.003); compact, local, local_relative, extended, extended_relative (0.00003) |
+
+The 10 edge choices with a gap of 2 points or less are kept: their neighbour scores about the same, so a further value is unlikely to matter. The first selection is recoverable from `results/tuned_alphas.json`, which keeps the greedy score of every swept value. No other part of the protocol changes.

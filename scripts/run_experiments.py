@@ -17,7 +17,8 @@ frame and in the heading frame (*_relative).
 The protocol has three steps:
 
     1. Sweep:  --stage sweep    trains every configuration once per value in
-                                its step-size grid (ALPHA_GRID) on separate
+                                its step-size grid (alpha_grid: ALPHA_GRID plus
+                                ALPHA_EXTENSIONS) on separate
                                 sweep seeds (100, 101, ...); outputs go to
                                 results/sweep and weights/sweep.
     2. Select: --select         plays each sweep seed's final weights greedily
@@ -193,6 +194,28 @@ ALPHA_GRID = {
     "nsarsa":      [0.0001, 0.0003, 0.001],
     "dqn":         [0.0001, 0.0003, 0.001],
 }
+
+# Deviation 1 (PROTOCOL.md, 2026-12-04, decided after the first selection and
+# before the final runs): where the selected step size was at an edge of its
+# grid and beat the adjacent grid value by more than 2 points of greedy score,
+# one more value past that edge (next value in the 1-3 sequence) is swept on
+# the same sweep seeds and included in the selection. One step only.
+ALPHA_EXTENSIONS = {
+    "linear":      {"compact": 0.0001},
+    "linear_adam": {"compact_relative": 0.03, "local_relative": 0.00003, "extended": 0.00003},
+    "tile_joint":  {"compact_relative": 0.003},
+    "tile_subset": {"compact_relative": 0.003, "local": 1.0, "local_relative": 1.0},
+    "nsarsa":      {"compact": 0.003, "compact_relative": 0.003, "local": 0.00003,
+                    "extended": 0.00003, "extended_relative": 0.00003},
+    "dqn":         {"compact": 0.00003, "compact_relative": 0.003, "local": 0.00003,
+                    "local_relative": 0.00003, "extended": 0.00003, "extended_relative": 0.00003},
+}
+
+
+def alpha_grid(algo: str, rep: str) -> list:
+    """Step sizes swept for one configuration: ALPHA_GRID plus any extension."""
+    extra = ALPHA_EXTENSIONS.get(algo, {}).get(rep)
+    return sorted(ALPHA_GRID[algo] + ([extra] if extra is not None else []))
 
 
 def make_env(seed: int) -> SnakeEnv:
@@ -527,7 +550,7 @@ def build_jobs(algos: list[str], reps: list[str], stage: str, alpha: float = Non
     for algo in algos:
         for rep in reps:
             if stage == "sweep":
-                grid = [alpha] if alpha is not None else ALPHA_GRID[algo]
+                grid = [alpha] if alpha is not None else alpha_grid(algo, rep)
                 jobs += [(algo, rep, a, a) for a in grid]
             else:
                 if alpha is not None:
@@ -574,7 +597,7 @@ def select_alphas(results_dir: str = SWEEP_RESULTS_DIR, out_path: str = TUNED_PA
     found = []   # (algo, rep, alpha, result)
     for algo in ALGO_IDS:
         for rep in REPRESENTATIONS:
-            for a in ALPHA_GRID[algo]:
+            for a in alpha_grid(algo, rep):
                 fp = result_path(algo, rep, results_dir, a)
                 if os.path.exists(fp):
                     found.append((algo, rep, a, load_results(fp)))
@@ -626,7 +649,7 @@ def select_alphas(results_dir: str = SWEEP_RESULTS_DIR, out_path: str = TUNED_PA
         for rep, by_a in reps.items():
             row = "  ".join(f"{a:g}:{v:6.2f}" + ("*" if a == tuned[algo][rep] else " ")
                             for a, v in sorted(by_a.items()))
-            missing = [a for a in ALPHA_GRID[algo] if a not in by_a]
+            missing = [a for a in alpha_grid(algo, rep) if a not in by_a]
             note = f"   (missing {missing})" if missing else ""
             print(f"  {ALGO_IDS[algo]:<18} {rep:<18} {row}{note}")
     return tuned
