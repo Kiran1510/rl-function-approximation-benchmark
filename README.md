@@ -19,7 +19,11 @@ The central research question:
 
 The project compares **three function approximation approaches** — linear function approximation with hand-crafted features, tile coding, and a Double DQN neural network with experience replay — across **three state representations** of increasing complexity, plus a diagnostic fourth (Compact with heading-relative food) that isolates the effect of the food-feature frame. The linear and tile coding agents use on-policy semi-gradient SARSA; the neural network uses off-policy Double DQN with a target network to handle the instability of nonlinear function approximation.
 
-> **Confounds.** The function approximator is *not* the only thing that differs between the agents. Compared with the two SARSA agents, the Double DQN agent also gets an off-policy (Q-learning) target, experience replay, a target network, Adam and a Huber loss. All agents now train on the same unshaped environment reward. (In the previous protocol, archived under [Results](#results), the DQN alone also received distance-based reward shaping.) Differences between the DQN and the SARSA agents cannot be attributed to the function approximator alone.
+> **Confounds.** The function approximator is *not* the only thing that differs between the agents. Compared with the two SARSA agents, the Double DQN agent also gets an off-policy (Q-learning) target, experience replay, a target network, Adam and a Huber loss. All agents train on the same unshaped environment reward. Differences between the DQN and the SARSA agents cannot be attributed to the function approximator alone.
+
+### Headline result
+
+With the food direction given **relative to the snake's heading**, a 33-weight linear SARSA agent scores **25.15**, against **0.75** with the standard absolute-frame features. That beats a 36,000-parameter Double DQN trained on the same information (22.96), and it trains about 30× faster. The DQN and tile coding don't care about the frame. The best agent overall is Double DQN on the richest representation (27.11 during training, 32.21 under greedy evaluation, versus 27.53 for a hand-coded greedy heuristic). See [Results](#results).
 
 ### Why This Matters
 
@@ -130,7 +134,7 @@ The action space uses **relative actions** (straight/left/right) rather than abs
 #### Key Design Decisions
 
 - **Relative actions over absolute:** Reduces action space from 4 to 3 and eliminates invalid actions (reversing). Direction resolution uses vector rotation (`_turn_left`, `_turn_right`).
-- **Max step truncation:** Episodes are capped at `max_steps_factor × grid_size²` to prevent infinite loops where the agent avoids food indefinitely. Truncated episodes set `truncated=True` (distinct from `terminated=True` for deaths). The training loop bootstraps on truncation and drops the bootstrap only on `terminated`. (The previous protocol's results, archived under [Results](#results), were produced before this fix, when truncation was passed to the agents as terminal.)
+- **Max step truncation:** Episodes are capped at `max_steps_factor × grid_size²` to prevent infinite loops where the agent avoids food indefinitely. Truncated episodes set `truncated=True` (distinct from `terminated=True` for deaths). The training loop bootstraps on truncation and drops the bootstrap only on `terminated`.
 - **Food placement:** Food spawns uniformly at random on empty cells. When the snake fills the entire grid, food is placed at an impossible location.
 - **Configurable rewards:** `reward_food`, `reward_death`, and `reward_step` are constructor parameters for reward shaping experiments.
 - **Reproducibility:** Full seeding support via `numpy.random.default_rng`. Same seed + same actions = identical trajectory.
@@ -200,7 +204,7 @@ A **diagnostic** variant of Compact, added to test the frame-mismatch explanatio
 | Direction | 4 | Same as Compact (one-hot absolute heading) |
 | Food direction | 4 | Binary: food is **ahead, behind, left, right** of the head, relative to the heading |
 
-Dimension, information content (absolute food direction can be recovered from heading + relative food) and every hyperparameter match Compact, so a difference in results can only come from the frame of the food features. Preliminary check (linear SARSA, 2 seeds, 3,000 episodes, not part of the reported results): mean score over the final 1,000 episodes rose from 0.65 on Compact to 20.4 on Compact-relative.
+Dimension, information content (absolute food direction can be recovered from heading + relative food) and every hyperparameter match Compact, so a difference in results can only come from the frame of the food features. In the full experiment, linear SARSA goes from 0.75 on Compact to 25.15 on Compact-relative, while Double DQN and tile coding are unaffected by the change (see [Results](#results)).
 
 ### Representation 2: Local Neighborhood (109 dimensions)
 
@@ -302,19 +306,31 @@ q_vals = agent.q_values(obs)        # Q-values for all 3 actions
 
 #### What the Weights Learn
 
-In the previous protocol's run (seed 0 of the compact-representation weights, 20,000 episodes, α=0.01; in git history at commit `2275eb9`) the learned weights show a clear pattern. The danger signals dominate:
+On the Compact representation (`weights/linear_sarsa__compact_seed0.npz`, 20,000 episodes, α=0.01) the danger signals dominate:
 
 | Feature | STRAIGHT weight | LEFT weight | RIGHT weight |
 |---|---|---|---|
-| `danger_straight` | **-7.61** | +0.02 | -0.63 |
-| `danger_left` | +0.04 | **-7.93** | +0.03 |
-| `danger_right` | -0.08 | +0.08 | **-7.94** |
+| `danger_straight` | **-7.56** | -0.12 | -0.04 |
+| `danger_left` | -0.06 | **-7.87** | -0.07 |
+| `danger_right` | -0.01 | +0.06 | **-7.91** |
 
-All five seeds show the same pattern, with diagonal weights between −7.6 and −8.0. The agent learns strongly negative weights for "danger in the direction of this action", i.e. it avoids walking into walls and its own body. The food-direction weights are smaller (up to about 3 in magnitude) and do not produce food-seeking. This is expected from the frame mismatch described under [Representation 1](#representation-1-compact-features-11-dimensions): the food features are absolute, the actions are relative, and the linear model cannot represent the heading × food interaction needed to map one onto the other.
+All five seeds show the same pattern, with diagonal weights between −7.6 and −7.9. The agent learns strongly negative weights for "danger in the direction of this action", i.e. it avoids walking into walls and its own body. The food-direction weights are smaller (at most 2.5 in magnitude) and do not produce food-seeking. This is expected from the frame mismatch described under [Representation 1](#representation-1-compact-features-11-dimensions): the food features are absolute, the actions are relative, and the linear model cannot represent the heading × food interaction needed to map one onto the other.
+
+On **Compact-relative**, the same model learns food-seeking directly in its weights (`weights/linear_sarsa__compact_relative_seed0.npz`, food features only):
+
+| Action | food ahead | food behind | food left | food right |
+|---|---|---|---|---|
+| STRAIGHT | **+1.45** | −5.00 | −4.07 | −5.85 |
+| LEFT | −5.74 | −4.79 | **+1.23** | −1.57 |
+| RIGHT | −3.09 | −3.99 | −0.05 | **+1.44** |
+
+Each action has the largest food weight exactly where it moves toward the food.
 
 #### Known Limitation
 
-The linear agents fall into **deterministic action loops** under a greedy policy (ε=0). When the previous run's linear weights were re-evaluated greedily on the 1,200-step environment, 97–100% of episodes end by hitting the step limit rather than by dying. With a −0.1 step penalty and γ=0.95, looping (value ≈ −2) beats dying (−10), so looping is the best this model class can find when it cannot represent food-seeking.
+On the absolute-frame representations, the linear agents fall into **deterministic action loops** under a greedy policy (ε=0). Evaluated greedily on the 1,200-step environment, 98–99% of episodes on Compact, Local and Extended end by hitting the step limit rather than by dying. With a −0.1 step penalty and γ=0.95, looping (value ≈ −2) beats dying (−10), so looping is the best this model class can find when it cannot represent food-seeking.
+
+Linear SARSA on Extended also shows the instability expected from semi-gradient SARSA with an ε-greedy policy (Gordon, 2000). It averages 4.41 over its last 1,000 training episodes, but its final weights score only 0.90 (ε=0.01) and 0.71 (greedy) when evaluated. The policy keeps oscillating, and where training stops determines what you get.
 
 ### Algorithm 2: Tile Coding SARSA (`snake_rl/agents/tile_sarsa.py`)
 
@@ -349,7 +365,7 @@ agent.initialize(env)
 #### Key Design Decisions
 
 - **Alpha divided by n_tilings:** Following the standard convention (Sutton & Barto, 2018, §9.5.4), the learning rate is internally divided by the number of tilings. The user-facing `alpha` parameter is the "effective" rate.
-- **Hash-based indexing:** Naive tile coding on 109+ dimensions would require astronomically large index tables. The hash function compresses this to a fixed-size table (default 262,144). Collisions are **not** rare at higher dimensions: after 20,000 training episodes in the previous protocol's run, the tables were about 2% full (compact), about 47% full (local) and about 91% full (extended). At 91% occupancy most new tiles collide.
+- **Hash-based indexing:** Naive tile coding on 109+ dimensions would require astronomically large index tables. The hash function compresses this to a fixed-size table (default 262,144). Collisions are **not** rare at higher dimensions: after 20,000 training episodes the tables are about 2% full (compact and compact-relative), 47–49% full (local) and about 91% full (extended). At 91% occupancy most new tiles collide.
 - **One joint tiling over all dimensions, with uniform offsets:** Every tiling covers all input dimensions at once, and tiling *t* shifts every dimension by the same amount, *t* / (n_tilings × n_tiles_per_dim). That is the diagonal-offset pattern Sutton & Barto (§9.5.4) advise against; they recommend asymmetric offsets.
 - **Consequence for binary features:** Inputs are normalized to about [0.01, 0.99], and the largest offset is 7/32 ≈ 0.22. That never moves a 0 or a 1 across a tile boundary, so **for the compact and local representations (all-binary) every tiling produces identical tile coordinates**. The tilings are redundant copies and there is no generalization between distinct feature vectors. Tile coding on these representations is equivalent to a hashed **tabular** lookup over the exact feature vector, with step size α = 0.05 per entry. Only the extended representation, which has continuous features, gets tilings that differ (in about 7 of 126 dimensions on average).
 - **Feature normalization:** The `TileCodingRepresentation` wrapper normalizes all input features to [0, 1] before tiling. Ranges are estimated during `agent.initialize(env)` from 1,000 short random rollouts (up to 10 steps each from the start state). Those states are all near the centre with a length-3 snake, so several extended features get far too narrow a range and saturate in real play. Body distance is sampled only over [0, 0.05] (saturates beyond 1 cell), and normalized length only over [0.0075, 0.01] (saturates once the snake is longer than 4).
@@ -386,7 +402,7 @@ target = R + γ · Q_target(S', argmax_a Q_online(S', a))
 - **Huber loss (smooth L1):** Replaces MSE. Quadratic for small TD errors, linear for large ones — prevents early noisy TD spikes from dominating gradients.
 - **Gradient clipping:** `max_norm=5.0`.
 - **Adam optimizer:** Learning rate 0.001.
-- **No reward shaping:** The DQN trains on the same environment reward as the SARSA agents (+10 food, −10 death, −0.1 per step). The previous protocol's DQN runs (archived under [Results](#results)) were trained with a distance-based shaping bonus, `0.5 × (prev_dist − curr_dist)` per step (skipped on the eat and death steps), applied to the DQN only. That bonus was not strictly potential-based (it omitted γ and skipped steps), so Ng et al.'s (1999) policy-invariance guarantee did not apply. It was removed to keep the comparison clean.
+- **No reward shaping:** The DQN trains on the same environment reward as the SARSA agents (+10 food, −10 death, −0.1 per step). An earlier version of this project gave the DQN alone a distance-based shaping bonus, `0.5 × (prev_dist − curr_dist)` per step. That bonus was not strictly potential-based (it omitted γ and skipped the eat and death steps), so Ng et al.'s (1999) policy-invariance guarantee did not apply, and it confounded the comparison. It was removed. Compared with that earlier version (which also treated time-limit truncation as death), the DQN now scores about 1 point lower on Compact and Local and about 2 points lower on Extended.
 
 ```python
 from snake_rl.agents.double_dqn import DoubleDQNAgent
@@ -444,7 +460,7 @@ A generic SARSA-style training loop shared by all three algorithms. It handles t
 5. If the step limit was hit (truncated): end episode (the update in step 4 still bootstrapped); else go to 2
 ```
 
-> Truncation bootstraps; only death drops the bootstrap term (Pardo et al., 2018). The previous protocol's results (archived under [Results](#results)) predate this fix, when truncation was treated as terminal.
+> Truncation bootstraps; only death drops the bootstrap term (Pardo et al., 2018).
 
 The key difference from Q-learning: step 4 selects A' using the *current policy* (including exploration), not the greedy action. This makes SARSA on-policy — it learns the value of the policy it's actually following.
 
@@ -529,60 +545,79 @@ Under the 400-step limit, almost half of the greedy heuristic's episodes are cut
 
 ## Results
 
-> **Pending re-run.** The experimental protocol has changed since the last results were produced:
-> - reward shaping removed (it was applied to the Double DQN only)
-> - time-limit truncation now bootstraps instead of being treated as death
-> - the diagnostic Compact-relative representation added
-> - the DQN identifier renamed to `double_dqn`
->
-> The previous protocol's results therefore no longer describe this code. Its weights, figures, recordings and paper PDF have been removed from the working tree (they remain in git history, commit `2275eb9`). Re-run the matrix with the steps in [Running the Experiments](#running-the-experiments); this section, the figures and the paper will be updated from the new results.
+Full matrix: 3 algorithms × 4 representations × 5 seeds, 20,000 episodes each, 20×20 grid, 1,200-step limit, no reward shaping. Per-episode logs are in `results/<algorithm>__<rep>.json.gz`. Weights are in `weights/`. The evaluation outputs are `results/evaluation_greedy.txt` and `results/evaluation_eps0.01.txt`.
 
-<details>
-<summary>Previous protocol's results (for reference only; superseded)</summary>
+### Training performance
 
-These were produced with DQN-only reward shaping and with truncation treated as terminal, on the original 3×3 matrix.
+Mean score over the **final 1,000 training episodes** (ε = 0.01), averaged over seeds, ± the population std (`ddof=0`) of the 5 per-seed means:
 
-Full experimental matrix: 20,000 episodes × 5 random seeds, 20×20 grid, 1,200-step limit. Each cell is the mean score over the **final 1,000 training episodes** (ε = 0.01, not a separate greedy evaluation), averaged across seeds, ± the population std (`ddof=0`) of the 5 per-seed means. With n = 5 these std values are rough; they are not confidence intervals.
+| | Compact (11d) | Compact-relative (11d) | Local (109d) | Extended (126d) |
+|---|---|---|---|---|
+| **Linear FA** | 0.75 ± 0.04 | **25.15 ± 0.27** | 0.65 ± 0.05 | 4.41 ± 0.33 |
+| **Tile Coding** | 22.71 ± 0.54 | 22.67 ± 0.41 | 3.19 ± 0.16 | 1.32 ± 0.04 |
+| **Double DQN** | 23.37 ± 0.87 | 22.96 ± 0.45 | 22.10 ± 0.80 | **27.11 ± 0.70** |
 
-| | Compact (11d) | Local (109d) | Extended (126d) |
-|---|---|---|---|
-| **Linear FA** | 0.80 ± 0.07 | 0.67 ± 0.03 | 3.90 ± 0.98 |
-| **Tile Coding** | 22.69 ± 0.54 | 3.21 ± 0.17 | 1.32 ± 0.03 |
-| **Double DQN** | 24.26 ± 0.39 | 22.51 ± 0.38 | **29.05 ± 0.32** |
-| *Greedy heuristic (no learning, 1,200-step limit)* | *27.32* | *27.32* | *27.32* |
+### Greedy evaluation
 
-#### Re-evaluation of that protocol's weights
+The final weights of each seed, played greedily (ε = 0) for 100 episodes on held-out environment seeds (`python scripts/evaluate.py`). Values are the mean ± sample std (`ddof=1`) of the 5 per-seed means. The heuristic is deterministic, so this is the fair comparison with it.
 
-That run's per-episode result files were never committed, so the table above cannot be regenerated. Re-evaluating that run's weights (40 episodes per seed, 1,200-step limit) gives the numbers below. Those weights are in git history (commit `2275eb9`).
+| | Compact | Compact-relative | Local | Extended |
+|---|---|---|---|---|
+| **Linear FA** | 0.27 ± 0.31 | **30.55 ± 4.92** | 0.06 ± 0.04 | 0.71 ± 0.96 |
+| **Tile Coding** | 25.85 ± 1.64 | 26.48 ± 1.63 | 3.26 ± 0.33 | 1.21 ± 0.08 |
+| **Double DQN** | 27.66 ± 1.07 | 27.40 ± 2.73 | 24.71 ± 2.36 | **32.21 ± 1.47** |
+| *Greedy heuristic (no learning)* | *27.53*¹ | | | |
+| *Random policy* | *0.15* | | | |
 
-| | Compact | Local | Extended |
-|---|---|---|---|
-| Linear FA, ε=0.01 / greedy | 0.41 / 0.17 | 0.60 / 0.18 | **0.25** / 0.14 |
-| Tile Coding, ε=0.01 / greedy | 23.10 / 26.72 | 3.17 / 3.27 | 1.30 / 1.17 |
-| Double DQN, ε=0.01 / greedy | 23.28 / 29.23 | 22.87 / 25.76 | 29.39 / 33.05 |
+¹ Over the same 100 episodes as `evaluate.py`; over 200 episodes it is 27.32 (see [Baseline Results](#baseline-results-200-episodes-2020-grid)).
 
-The tile and DQN rows agree with the table. **The linear row does not.** In particular, linear × extended scores 0.25 from that run's weights, against 3.90 in the table. Either those linear weights came from a different run, or the linear policy kept oscillating late in training (the table's ±0.98 across seeds suggests it was unstable). Treat the linear numbers, and especially 3.90, as unconfirmed.
+### Visual Summary
+
+![Final training performance across algorithms × representations](figures/heatmap.png)
+
+*Mean score over the final 1,000 training episodes. Only the linear model is sensitive to the frame of the food features.*
+
+![Learning curves grouped by representation](figures/comparison_by_representation.png)
+
+*Learning curves (100-episode moving average; 5 seeds, ±1 std bands). Scores rise sharply as ε reaches its floor at episode 16,000: before that, random exploratory moves keep killing the snake.*
+
+| Linear FA, Compact-relative | Double DQN, Extended |
+|---|---|
+| ![Linear FA on Compact-relative](recordings/linear_sarsa__compact_relative.gif) | ![Double DQN on Extended](recordings/double_dqn__extended.gif) |
+
+*Seed-0 agents, greedy, 3 episodes each, every episode cut off at 300 steps. GIFs for all 12 configurations are in `recordings/`.*
 
 ### Key Findings
 
-**Tile coding's performance degrades sharply with dimensionality, mainly because it stops generalizing.** Tile × compact (22.69) outperforms tile × local (3.21) by ~7× and tile × extended (1.32) by ~17×. On the all-binary compact and local representations every tiling is identical (see [Tile coding design](#key-design-decisions-1)), so the agent is effectively a lookup table.
-- **Compact:** about 253 distinct states, so a table works well. This is the same regime as the tabular demo.
-- **Local:** almost every 109-bit window pattern is its own entry, with nothing shared between similar states.
-- **Extended:** hash collisions add to this (the table is about 91% full), and the continuous features saturate because their ranges were estimated only from states near the start.
+**1. For the linear model, the frame of the features matters more than the method.** Changing only the 4 food bits from the absolute grid frame to the heading frame takes linear SARSA from 0.75 to 25.15 (33×); under greedy play, from 0.27 to 30.55. With heading-relative food, the 33-weight linear model beats the DQN trained on the same information on the training metric (25.15 ± 0.27 vs 22.96 ± 0.45; the ranges don't overlap), and at least matches it under greedy play (30.55 ± 4.92 vs 27.40 ± 2.73; per-seed scores overlap). It also trains about 30× faster (about 1.6 min per seed vs about 47 min). The failure on Compact is the frame mismatch described in [Representation 1](#representation-1-compact-features-11-dimensions), not a limit of linear function approximation.
 
-Collisions are therefore a secondary cause, and the main cause is lack of generalization. Proper tile coding with subset tilings and asymmetric offsets would probably behave very differently.
+**2. Tile coding and the DQN don't care about the food frame.** Compact vs Compact-relative: tile 22.71 vs 22.67, DQN 23.37 vs 22.96. Both are within noise, as expected:
+- The DQN can learn the heading × food interaction itself.
+- Tile coding on these binary features is a lookup table over the same set of states.
 
-**Double DQN is more robust to representation choice than tile coding.** Double DQN scores (24.26 / 22.51 / 29.05) stay competitive across all three representations, while tile coding's collapse with dimensionality (22.69 → 3.21 → 1.32). The gap is starkest on extended: 29.05 vs 1.32, a 22× difference on the same representation. In these runs the DQN also had reward shaping, replay and a target network, so this is not a pure comparison of function approximators.
+These are the controls that pin the linear result on the representation.
 
-**Double DQN vs the greedy heuristic.** Under the same 1,200-step limit the heuristic scores 27.32. DQN × extended (29.05) beats it by about 6% on the training metric (greedy policy vs greedy policy: 33.05 vs 27.32, about +21%). DQN × compact (24.26) and DQN × local (22.51) score **below** the heuristic on the training metric.
+**3. Tile coding collapses at higher dimensions because it stops generalizing.** On the all-binary Compact and Local representations every tiling is identical (see [Tile coding design](#key-design-decisions-1)), so the agent is a hashed lookup table:
+- **Compact:** about 253 distinct states, so the table works well (22.71).
+- **Local:** almost every 109-bit window pattern is its own entry and nothing is shared, so performance collapses (3.19).
+- **Extended:** the hash table is about 91% full and the continuous features saturate (their normalization ranges come from states near the start), so it does worse still (1.32).
 
-**Seed-to-seed variance.** The DQN's std across seeds is ±0.39 / ±0.38 / ±0.32. With 5 seeds these differences are well within sampling noise, so no trend in variance can be claimed.
+Hash collisions are a secondary cause.
 
-**Linear FA fails because the features are in the wrong frame, not because linear FA can't learn.** The compact food features are absolute while actions are relative to the heading, and a per-action linear model cannot represent the heading × food interaction needed to connect them (see [Representation 1](#representation-1-compact-features-11-dimensions)). The local and extended representations share the same absolute-frame food features. Extended's reported advantage (3.90 vs 0.80) was **not** caused by interaction terms, because those are disabled in the experiments, and it does not reproduce from that run's weights (0.25). The [Compact-relative](#representation-1b-compact-heading-relative-food-11-dimensions) representation tests this directly by changing only the food frame. A preliminary 2-seed, 3,000-episode check took linear SARSA from 0.65 to 20.4; full 5-seed, 20,000-episode results are pending a re-run.
+**4. The DQN is the only method that works on every representation, and it does best with explicit, task-aligned features.** The ordering is Extended (27.11) > Compact (23.37) > Local (22.10). Local contains nearly everything Compact has, since the heading can be inferred from the body cell behind the head, but only implicitly; it does worse than the 11 explicit features. Extended adds explicit heading, danger and distance features to the local window and is best.
 
-**Linear FA learns danger avoidance reliably.** The learned weights for "danger in this action's direction" are about −7.6 to −8.0 across seeds, so the agent strongly avoids collisions. Food-direction weights do not produce food-seeking, and under greedy evaluation (ε=0) the policy loops until the step limit in 97–100% of episodes on all three representations.
+**5. Against the greedy heuristic (27.53), only DQN on Extended is clearly better under greedy evaluation** (32.21 ± 1.47, about +17%). DQN on Compact (27.66) and linear on Compact-relative (30.55 ± 4.92) are level with it, or ahead within noise. Everything else is below it.
 
-</details>
+**6. Linear SARSA on Extended doesn't converge.** It averages 4.41 over its last 1,000 training episodes, but its final weights score 0.90 (ε = 0.01) and 0.71 (greedy). This matches the known non-convergence of semi-gradient SARSA with an ε-greedy policy (Gordon, 2000). On the absolute-frame representations, the greedy linear agents loop until the step limit in 98–99% of episodes.
+
+### Changes from the earlier protocol
+
+An earlier version of this project gave the DQN a (non-potential-based) distance shaping bonus and treated time-limit truncation as death, on a 3×3 matrix without Compact-relative. Under the current protocol:
+- **Tile results and linear on Compact and Local reproduce** within noise (e.g. tile 22.69 → 22.71, 3.21 → 3.19, 1.32 → 1.32).
+- **Linear on Extended** goes from 3.90 to 4.41.
+- **The DQN scores about 1 point lower on Compact and Local** (24.26 → 23.37, 22.51 → 22.10) **and 2 points lower on Extended** (29.05 → 27.11).
+
+Both changes apply at once, so the DQN differences can't be attributed to shaping alone. The earlier version's code and numbers are in git history (commit `2275eb9`).
 
 ---
 

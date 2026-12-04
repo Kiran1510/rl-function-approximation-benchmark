@@ -34,7 +34,7 @@ bethi.k@northeastern.edu
 
 \begin{abstract}
 \begin{quote}
-This project compares three function approximation methods on the game Snake to see how each one handles different state representations. The methods are hand-crafted linear features, hash-based tile coding, and a Double DQN neural network with experience replay. We test each one against three representations of increasing complexity (11, 109, and 126 dimensions), training for 20,000 episodes across 5 random seeds. The neural network scores highest on every representation. Its best score is 29.05 on extended features, about 6\% above a hand-coded greedy heuristic run under the same 1,200-step limit (27.32). Tile coding does well on compact features (22.69) but breaks down at higher dimensions (3.21 on local, 1.32 on extended). We show this is mainly because our tilings coincide on binary features, which reduces tile coding to a lookup table with no generalization; hash collisions add to the problem on extended features. Linear function approximation learns to avoid danger but not to seek food, scoring below 4.0 on every representation. We trace this to a mismatch between the absolute-frame food features and the heading-relative actions, which a per-action linear model cannot bridge. The neural network agent also received reward shaping, experience replay and a target network that the other agents did not, so its advantage cannot be attributed to the function approximator alone.
+This project compares three function approximation methods on the game Snake: linear features, hash-based tile coding, and a Double DQN neural network with experience replay. We test each one on four state representations: compact (11 dimensions), local neighborhood (109), extended (126), and a diagnostic variant of compact whose four food-direction bits are expressed relative to the snake's heading rather than in the absolute grid frame. All agents share the same environment and unshaped reward; each configuration is trained for 20,000 episodes over 5 random seeds. The central finding concerns representation frame. On standard compact features, linear SARSA fails (0.75 food per episode), because a per-action linear model cannot map absolute food directions onto heading-relative actions. Changing only the food frame raises it to 25.15, ahead of the Double DQN on the same information (22.96) at about 1/30 of the training time. Tile coding and the DQN are insensitive to the frame. Tile coding works on compact inputs (22.71) but collapses on the 109- and 126-dimensional representations (3.19 and 1.32), mainly because our tilings coincide on binary features and the coder degenerates into a lookup table. The DQN is the only method that works on every representation; its best result, on extended features, is 27.11 during training and 32.21 under greedy evaluation, about 17\% above a hand-coded greedy heuristic (27.53).
 \end{quote}
 \end{abstract}
 
@@ -46,7 +46,7 @@ The two extremes of this question are well studied (tabular methods on small sta
 
 We use the classic game Snake to study these questions. Snake is a good test case because it offers a natural range of state representations: from a small 11-dimensional binary feature vector (danger signals and food direction) to a 126-dimensional vector that combines a local grid window with continuous distance features. The game also gets harder within an episode as the snake grows, so the distribution of states the agent visits shifts as it improves, which puts pressure on every method.
 
-Our contributions are as follows. First, we compare three function approximation methods (hand-crafted linear features, hash-based tile coding, and a Double DQN neural network with experience replay) across three state representations using the same experimental setup. Second, we show that tile coding beats linear features by a large margin on the compact representation ($22.69$ vs.\ $0.80$). We trace the gap to two causes. Our tile coder acts as a lookup table on binary features, and the compact food features are in the absolute frame while actions are relative to the heading, which a linear model cannot reconcile. Third, we show that Double DQN with experience replay gets the highest score overall ($29.05$ on extended features), about 6\% above a greedy heuristic run under the same step limit. Fourth, we show that the function approximation method and the representation interact strongly: tile coding gets worse as dimensionality goes up, while the neural network does not.
+Our contributions are as follows. First, we compare three function approximation methods (linear features, hash-based tile coding, and a Double DQN with experience replay) across four state representations with a shared environment, reward and exploration schedule. Second, we show that the frame of the features decides whether linear function approximation works. Expressing the food direction relative to the heading, with nothing else changed, takes linear SARSA from 0.75 to 25.15 and lets it match or beat the Double DQN, while tile coding and the DQN are unaffected. Third, we show that our hash-based tile coder degenerates into a lookup table on binary features. That explains both its success on compact inputs and its collapse at higher dimensions. Fourth, we evaluate every agent greedily as well as during training. The Double DQN on extended features is the only agent clearly ahead of a hand-coded greedy heuristic.
 
 \section{Background}
 
@@ -140,7 +140,7 @@ We compare against two baselines: a \textbf{random policy} (uniform random actio
 
 \subsection{Experimental Setup}
 
-We run 12 configurations (3 algorithms $\times$ 4 representations), each for 20,000 episodes across 5 random seeds. Performance is measured as the average score (food eaten per episode) over the final 1,000 training episodes, during which $\varepsilon = 0.01$; this is a training-time measure, not a separate greedy evaluation. We report the mean and population standard deviation of the 5 per-seed averages. With 5 seeds these standard deviations are rough estimates, not confidence intervals. Learning curves are smoothed with a 100-episode moving average.
+We run 12 configurations (3 algorithms $\times$ 4 representations), each for 20,000 episodes across 5 random seeds. We report two measures. The \emph{training} score is the average score (food eaten per episode) over the final 1,000 training episodes, during which $\varepsilon = 0.01$, given as the mean and population standard deviation of the 5 per-seed averages. The \emph{greedy} score evaluates each seed's final weights with $\varepsilon = 0$ for 100 episodes on held-out environment seeds, given as the mean and sample standard deviation of the per-seed averages. The greedy score is the fair comparison with the deterministic heuristic baseline. It also exposes agents whose final weights differ from their recent training behaviour. With 5 seeds, all standard deviations are rough estimates, not confidence intervals. Learning curves are smoothed with a 100-episode moving average.
 
 \subsection{Tabular Methods Break Down}
 
@@ -166,110 +166,110 @@ The compact representation has only 253 unique states and gets a strong score (9
 
 \subsection{Baseline Performance}
 
-On the $20 \times 20$ grid (200 evaluation episodes), the random policy scores $0.15 \pm 0.38$ (max 2), dying mostly from wall collisions. Under the same 1,200-step limit as our learning agents, the greedy heuristic scores $27.32 \pm 10.84$ (max 70), and 97\% of its episodes end in self-collision because it chases food without planning around its own body. Under a 400-step limit it scores only $22.89 \pm 6.00$ (max 33), because 48\% of its episodes are cut off while it is still alive. We therefore compare against the 1,200-step figure. These give us lower and upper reference points.
+On the $20 \times 20$ grid (200 evaluation episodes), the random policy scores $0.15 \pm 0.38$ (max 2), dying mostly from wall collisions. Under the same 1,200-step limit as our learning agents, the greedy heuristic scores $27.32 \pm 10.84$ (max 70); over the 100 evaluation episodes used for the learned agents it scores 27.53. In 97\% of its episodes it dies by self-collision, because it chases food without planning around its own body. Under a 400-step limit it scores only $22.89 \pm 6.00$, because 48\% of its episodes are cut off while it is still alive. We therefore compare against the 1,200-step figures. These give us lower and upper reference points.
 
 \subsection{Main Results}
 
-Table~\ref{tab:main_results} shows the final performance across all 9 configurations after 20,000 training episodes.
+Table~\ref{tab:main_results} shows both measures for all 12 configurations.
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
 \small
-\caption{Final performance on a 20$\times$20 grid after 20,000 training episodes: mean score over the last 1,000 training episodes ($\varepsilon = 0.01$), mean $\pm$ population std across 5 seeds. Bold marks the best learned agent per column. The greedy heuristic is shown for reference under the same 1,200-step limit.}
+\caption{Performance on a 20$\times$20 grid after 20,000 training episodes (5 seeds). \emph{Training}: mean score over the last 1,000 training episodes ($\varepsilon = 0.01$), mean $\pm$ population std of per-seed means. \emph{Greedy}: final weights evaluated with $\varepsilon = 0$ for 100 episodes per seed, mean $\pm$ sample std of per-seed means. Bold marks the best agent per column for each measure. The greedy heuristic scores 27.53 over the same 100 evaluation episodes, and a random policy 0.15.}
 \label{tab:main_results}
-\begin{tabular}{lccc}
+\begin{tabular}{llcccc}
 \toprule
- & \textbf{Compact} & \textbf{Local} & \textbf{Extended} \\
+ & & \textbf{Compact} & \textbf{Compact-relative} & \textbf{Local} & \textbf{Extended} \\
 \midrule
-Linear FA   & $0.80 \pm 0.07$           & $0.67 \pm 0.03$           & $3.90 \pm 0.98$ \\
-Tile Coding & $22.69 \pm 0.54$          & $3.21 \pm 0.17$           & $1.32 \pm 0.03$ \\
-Double DQN  & $\mathbf{24.26 \pm 0.39}$ & $\mathbf{22.51 \pm 0.38}$ & $\mathbf{29.05 \pm 0.32}$ \\
+\multirow{3}{*}{Training}
+ & Linear FA   & $0.75 \pm 0.04$           & $\mathbf{25.15 \pm 0.27}$ & $0.65 \pm 0.05$           & $4.41 \pm 0.33$ \\
+ & Tile Coding & $22.71 \pm 0.54$          & $22.67 \pm 0.41$          & $3.19 \pm 0.16$           & $1.32 \pm 0.04$ \\
+ & Double DQN  & $\mathbf{23.37 \pm 0.87}$ & $22.96 \pm 0.45$          & $\mathbf{22.10 \pm 0.80}$ & $\mathbf{27.11 \pm 0.70}$ \\
 \midrule
-\emph{Greedy heuristic} & \multicolumn{3}{c}{\emph{27.32} (no learning)} \\
+\multirow{3}{*}{Greedy}
+ & Linear FA   & $0.27 \pm 0.31$           & $\mathbf{30.55 \pm 4.92}$ & $0.06 \pm 0.04$           & $0.71 \pm 0.96$ \\
+ & Tile Coding & $25.85 \pm 1.64$          & $26.48 \pm 1.63$          & $3.26 \pm 0.33$           & $1.21 \pm 0.08$ \\
+ & Double DQN  & $\mathbf{27.66 \pm 1.07}$ & $27.40 \pm 2.73$          & $\mathbf{24.71 \pm 2.36}$ & $\mathbf{32.21 \pm 1.47}$ \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{comparison_by_representation.png}
-\caption{Learning curves across all 9 configurations grouped by representation. Shaded regions show $\pm 1$ std across 5 seeds.}
+\includegraphics[width=\textwidth]{comparison_by_representation.png}
+\caption{Learning curves for all 12 configurations, grouped by representation (100-episode moving average; shaded regions show $\pm 1$ std across 5 seeds). Scores rise sharply as $\varepsilon$ reaches its floor at episode 16,000.}
 \label{fig:learning_curves}
-\end{figure}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{final_performance.png}
-\caption{Final performance bar chart across all configurations, grouped by representation.}
-\label{fig:final_perf}
-\end{figure}
+\end{figure*}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{heatmap.png}
-\caption{3$\times$3 heatmap of mean scores over the final 1,000 episodes (algorithms $\times$ representations). Double DQN scores highest on every representation; tile coding is competitive only on compact.}
+\caption{Training scores (final 1,000 episodes) for algorithms $\times$ representations. Only the linear model is sensitive to the frame of the food features.}
 \label{fig:heatmap}
 \end{figure}
 
 \subsection{Analysis}
 
-\subsubsection{Representation and Approximation Interaction.}
+\subsubsection{The Frame of the Features Decides Linear FA.}
 
-The results show a strong interaction between representation complexity and approximation method, summarized in Figure~\ref{fig:heatmap}. Tile coding does best on compact features (22.69), below the greedy heuristic (27.32), but drops to 3.21 on local and 1.32 on extended. Double DQN does the opposite: it gets its highest score on extended features (29.05), about 6\% above the greedy heuristic, and it scores highest among the learners on every representation (24.26 compact, 22.51 local), including beating tile coding on compact (22.69) where tile coding is at its strongest. On compact and local, however, Double DQN stays below the heuristic. Linear FA is weak across the board, with a peak of 3.90 on extended.
+On Compact, linear SARSA scores 0.75. On Compact-relative, which differs only in expressing the four food bits relative to the heading, it scores 25.15 (Table~\ref{tab:main_results}, Figure~\ref{fig:heatmap}). This is the best training score on either compact variant, ahead of the Double DQN on the same information (22.96 $\pm$ 0.45), and the seed ranges do not overlap. Under greedy evaluation, the linear agent's mean is again higher (30.55 vs.\ 27.40), but its seeds vary more (25.3 to 38.4, against 23.4 to 30.6 for the DQN), so the defensible claim there is that it matches or exceeds the DQN. It trains in about 1.6 minutes per seed, against about 47 for the DQN.
 
-This pattern is also visible directly in the learning curves (Figure~\ref{fig:learning_curves}) and the bar chart (Figure~\ref{fig:final_perf}). Because the Double DQN agent also uses reward shaping, replay and a target network, its advantage over the SARSA agents reflects this whole package and not the network alone.
+The explanation is representational. The compact food and direction bits are in the absolute grid frame, while the actions are relative to the heading. Whether ``food is left of the head'' favours turning LEFT or RIGHT therefore depends on the heading. With one-hot action stacking, each action's value is a weighted sum of features, which cannot express this heading $\times$ food interaction. In the heading-relative frame no interaction is needed, and the learned weights show the intended policy directly: STRAIGHT has its largest food weight on ``food ahead'' (+1.45), LEFT on ``food left'' (+1.23), and RIGHT on ``food right'' (+1.44). The two controls behave as predicted. The Double DQN (23.37 vs.\ 22.96) and tile coding (22.71 vs.\ 22.67) are insensitive to the frame. A network can learn the interaction, and tile coding on these binary inputs is a lookup table over the same set of states.
+
+Two caveats. Compact-relative was added after we observed the linear agent's failure on Compact, to test that explanation, so it is a diagnostic rather than part of the original design. And it only varies the food frame of the smallest representation; the local and extended representations use the same absolute-frame food bits, and we did not test heading-relative versions of them.
 
 \subsubsection{Why Tile Coding Collapses.}
 
-Tile coding does $28\times$ better than linear FA on the compact representation ($22.69$ vs.\ $0.80$), but not because overlapping tilings generalize smoothly. Inputs are normalized to roughly $[0.01, 0.99]$ and the largest tiling offset is $7/32$, so no binary feature ever crosses a tile boundary. On the all-binary compact and local representations, every tiling therefore produces identical tile coordinates: the tilings are redundant copies and there is no generalization between distinct feature vectors. Our tile coder on these inputs is a hashed lookup table. On compact this works well, because only about 253 distinct states occur, as in the tabular experiment (Table~\ref{tab:tabular}). On local, nearly every 109-bit window pattern gets its own entry and nothing is shared between similar situations, so performance collapses to 3.21.
+Tile coding's success on compact features does not come from overlapping tilings generalizing smoothly. Inputs are normalized to roughly $[0.01, 0.99]$ and the largest tiling offset is $7/32$, so no binary feature ever crosses a tile boundary. On the all-binary compact and local representations, every tiling therefore produces identical tile coordinates: the tilings are redundant copies, and there is no generalization between distinct feature vectors. Our tile coder on these inputs is a hashed lookup table. On compact this works well, because only about 253 distinct states occur, as in the tabular experiment (Table~\ref{tab:tabular}). On local, nearly every 109-bit window pattern gets its own entry and nothing is shared between similar situations, so performance collapses to 3.19.
 
-On extended, the continuous features make the tilings differ, but in only about 7 of 126 dimensions on average. Two further problems appear. First, the normalization ranges were estimated from short rollouts near the start state, so the body-distance and snake-length features saturate in real play. Second, the hash table becomes about 91\% full (versus about 47\% for local and 2\% for compact), so most new tiles collide. The drop $22.69 \to 3.21 \to 1.32$ thus reflects mainly the lack of generalization of a single joint tiling with uniform offsets, and only secondarily hash collisions. Tilings over subsets of dimensions with asymmetric offsets \cite{sutton2018reinforcement} would be a fairer test of tile coding at these dimensionalities.
+On extended, the continuous features make the tilings differ, but in only about 7 of 126 dimensions on average. Two further problems appear. First, the normalization ranges were estimated from short rollouts near the start state, so the body-distance and snake-length features saturate in real play. Second, the hash table becomes about 91\% full (against 47--49\% for local and 2\% for compact), so most new tiles collide. The drop $22.71 \to 3.19 \to 1.32$ thus reflects mainly the lack of generalization of a single joint tiling with uniform offsets, and only secondarily hash collisions. Tilings over subsets of dimensions with asymmetric offsets \cite{sutton2018reinforcement} would be a fairer test of tile coding at these dimensionalities.
 
 \subsubsection{Double DQN Across Representations.}
 
-Double DQN's seed-to-seed standard deviation is $\pm 0.39$, $\pm 0.38$, and $\pm 0.32$ on compact, local, and extended. With 5 seeds these differences are within sampling noise, and we draw no conclusion from them. The agent learns a competent policy on all three representations, including the high-dimensional, sparse local representation (22.51). We expect replay, the Double DQN target and the target network to contribute to this stability, but we did not ablate them, or the reward shaping, so we cannot say which components matter.
+The Double DQN is the only method that learns a competent policy on every representation. Its ordering, extended (27.11) $>$ compact (23.37) $>$ local (22.10), says more about how information is presented than about how much there is. The local window contains nearly everything compact does (the heading can be inferred from the body cell behind the head), but only implicitly, and it scores below the 11 explicit features. Extended adds explicit heading, danger and distance features to the window and does best. Under greedy evaluation it reaches 32.21 $\pm$ 1.47, about 17\% above the greedy heuristic (27.53), and it is the only agent clearly ahead of it. The DQN on compact (27.66) is level with the heuristic, and on local (24.71) it is below. We did not ablate replay, the Double DQN target or the target network, so we cannot say which components are responsible for its robustness.
 
-\subsubsection{Weight Analysis for Linear FA.}
+\subsubsection{Linear SARSA Does Not Converge on Extended.}
 
-The linear model's weights on the compact representation are easy to interpret. The largest weights are the danger signals: the weight for ``danger straight'' in the STRAIGHT action block is about $-7.6$ to $-7.8$ across seeds, and the matching danger weights in the LEFT and RIGHT blocks are about $-7.9$ to $-8.0$. The agent has clearly learned a strong collision-avoidance policy.
+On extended features, linear SARSA averages 4.41 over its last 1,000 training episodes, but its final weights score only 0.90 at $\varepsilon = 0.01$ and 0.71 greedily. The policy keeps changing rather than settling, consistent with the known oscillation of semi-gradient SARSA with an $\varepsilon$-greedy policy and linear function approximation \cite{gordon2000region}. On all three absolute-frame representations, the greedy linear agents loop until the 1,200-step limit in 98--99\% of episodes. With a $-0.1$ step penalty and $\gamma = 0.95$, looping (value $\approx -2$) beats dying ($-10$), so looping is the best policy this model class can represent there. The linear model still learns strong collision avoidance: the danger weight for each action's own direction is about $-7.6$ to $-7.9$ across seeds.
 
-The food-direction weights are smaller (up to about 3 in magnitude) and do not produce food-seeking. This follows from the representation rather than from linearity itself. The food and direction bits are in the absolute frame while the actions are relative to the heading, so whether ``food is left of the head'' favours turning LEFT or RIGHT depends on the heading. With one-hot action stacking, each action's value is a weighted sum of features, which cannot express this heading $\times$ food interaction. The local and extended representations use the same absolute-frame food features, and the extended interaction terms are disabled in our experiments. When re-evaluated, the saved linear agents loop until the 1,200-step limit in 97--100\% of greedy episodes. With a $-0.1$ step penalty and $\gamma = 0.95$, looping (value $\approx -2$) beats dying ($-10$), so looping is the best policy this model class can represent here.
+\subsubsection{Effect of Removing Reward Shaping.}
 
-\subsubsection{Reproducibility of the Linear Results.}
-
-Re-evaluating the released weights (40 episodes per seed, $\varepsilon = 0.01$, using the repository's \texttt{evaluate.py}) reproduces the tile coding and Double DQN rows of Table~\ref{tab:main_results} within noise (e.g.\ 23.10, 3.17 and 1.30 for tile coding; 23.28, 22.87 and 29.39 for Double DQN), but not the linear row. The released linear weights score 0.41, 0.60 and 0.25, compared with 0.80, 0.67 and 3.90 in the table. In particular, the linear $\times$ extended result of 3.90 should be treated as unconfirmed.
+An earlier version of this study gave the Double DQN alone a distance-based shaping bonus and treated time-limit truncation as termination. Under the current protocol, tile coding and linear FA on compact and local reproduce their earlier scores within noise. The DQN scores about 1 point lower on compact and local and about 2 points lower on extended (previously 24.26, 22.51 and 29.05). Because both changes were made together, this difference cannot be attributed to shaping alone. Either way, the DQN's advantage over tile coding and absolute-frame linear FA did not depend on shaping.
 
 \subsubsection{Qualitative Behavior.}
 
-The clearest contrast is between tile coding and linear FA on the compact representation. The tile coding agent moves toward food efficiently, makes deliberate turns to avoid its own body, and reaches scores above 20 reliably (individual seeds reach a max of 63). The linear FA agent avoids immediate collisions but loops repetitively, consistent with its inability to represent heading-relative food direction.
-
-The Double DQN agent on extended features shows the most capable behavior. It moves toward food while keeping track of its body, and sometimes takes a longer path to avoid trapping itself. Its best training episode reached a score of 66, about 17\% of the 397 food items that fit on the board, so well short of a complete game.
-
-Gameplay recordings for all 9 configurations are included as supplementary material.
+The tile coding agent on compact features moves toward food efficiently and makes deliberate turns to avoid its own body; the linear agent on the same features avoids immediate collisions but circles. With heading-relative food bits, the linear agent heads for the food as directly as the tile coding agent. The Double DQN on extended features shows the most capable behavior, sometimes taking a longer path to avoid trapping itself. Its best training episode reached a score of 67, about 17\% of the 397 food items that fit on the board, so well short of a complete game. Gameplay recordings for all 12 configurations are included with the code.
 
 \subsubsection{Code and Supplementary Material.}
-The complete source code for the custom environment, training algorithms, and evaluation scripts, along with gameplay recordings for all configurations, is publicly available at:
+The complete source code for the custom environment, training algorithms, and evaluation scripts, together with per-episode results, trained weights and gameplay recordings for all configurations, is publicly available at:
 
 \url{https://github.com/Kiran1510/rl-function-approximation-benchmark}.
 
 \section{Conclusion}
 
-We compared three function approximation methods across three state representations for learning to play Snake, using 20,000 episodes per run and 5 random seeds. The main findings are: (1) Double DQN with experience replay and reward shaping does best overall, with a peak score of 29.05 on extended features, about 6\% above a greedy heuristic under the same step limit (27.32), while staying below that heuristic on compact and local features; (2) our tile coder, which reduces to a lookup table on binary features, works well on the small compact state space (22.69) but collapses on higher-dimensional inputs, mainly because it does not generalize and secondarily because of hash collisions; (3) linear FA only learns to avoid danger and never picks up food-seeking, staying below 4.0 on all representations, because the absolute-frame food features cannot be mapped onto heading-relative actions by a linear model.
+We compared three function approximation methods across four state representations for learning to play Snake, with a shared environment and unshaped reward, 20,000 episodes per run and 5 random seeds. The main findings are:
+\begin{enumerate}
+\item The frame of the features decides whether linear function approximation works. Expressing the food direction relative to the heading takes linear SARSA from 0.75 to 25.15, matching or beating a Double DQN on the same information at about 1/30 of the training time, while tile coding and the DQN are unaffected.
+\item Our hash-based tile coder reduces to a lookup table on binary features. It works on the small compact state space (22.71) and collapses on higher-dimensional inputs, mainly because it does not generalize and secondarily because of hash collisions.
+\item The Double DQN is the only method that works on every representation, and it does best with explicit, task-aligned features. On extended features it is the only agent clearly ahead of a hand-coded greedy heuristic under greedy evaluation (32.21 vs.\ 27.53).
+\end{enumerate}
 
-There are three takeaways from this. First, on a small discrete state space, a lookup table (here, degenerate tile coding) gets close to the neural network at a fraction of the cost. Second, representation design matters as much as algorithm choice. Double DQN scores 29.05 on extended but 22.51 on local, with all hyperparameters held fixed, and the linear agent's failure is a representation problem. Third, the full Double DQN package (network, replay, target network and shaping) works consistently across all three representations, though we have not isolated which components are responsible.
+The main takeaway is that representation design can matter more than the choice of approximator. A linear model with well-aligned features can do as well as a neural network, and a neural network is most valuable when the features have not been aligned for it. Before reaching for a more expressive approximator, it is worth asking whether the features are expressed in the frame in which the actions act.
 
 Limitations include:
 \begin{itemize}
 \item The focus on a single domain (Snake).
 \item Several confounds between the Double DQN agent and the SARSA agents (update rule, replay, optimizer, loss), with no ablations.
 \item A tile coder whose tilings coincide on binary inputs.
-\item Training-time evaluation with only 5 seeds.
+\item A heading-relative variant only of the compact representation, added as a post-hoc diagnostic.
+\item Only 5 seeds per configuration.
 \item Only moderate hyperparameter tuning.
 \item No prioritized experience replay \cite{schaul2016prioritized}, which could improve sample efficiency.
 \end{itemize}
 
 Future work could:
 \begin{itemize}
+\item use heading-relative (egocentric) versions of the local and extended representations;
 \item use subset tilings with asymmetric offsets, or adaptive tile coding \cite{sherstov2005tilecoding}, for high-dimensional inputs;
 \item ablate the Double DQN components;
 \item try continuous ray-casting representations to give smoother gradients for the function approximators.
