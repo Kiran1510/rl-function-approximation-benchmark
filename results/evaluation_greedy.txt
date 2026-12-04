@@ -1,0 +1,19 @@
+Grid 20x20, step limit 1200, 100 episodes, epsilon=0.0
+
+Baselines (env seed 0)
+  Random               0.15 ±  0.41  max   2  steps   66.2  [wall_collision 87%, self_collision 13%]
+  Greedy heuristic    27.53 ± 10.41  max  58  steps  415.6  [self_collision 97%, wall_collision 3%]
+
+Saved agents: mean ± sample std across seeds of per-seed mean score
+  Linear FA    × compact     0.27 ±  0.31  max   7  seeds 5  [max_steps 98%, wall_collision 2%]
+  Linear FA    × compact_relative  30.55 ±  4.92  max  71  seeds 5  [self_collision 100%]
+  Linear FA    × local       0.06 ±  0.04  max   2  seeds 5  [max_steps 99%, wall_collision 0%, self_collision 0%]
+  Linear FA    × extended    0.71 ±  0.96  max  12  seeds 5  [max_steps 98%, self_collision 2%, wall_collision 1%]
+  Tile Coding  × compact    25.85 ±  1.64  max  55  seeds 5  [self_collision 97%, wall_collision 3%]
+  Tile Coding  × compact_relative  26.48 ±  1.63  max  58  seeds 5  [self_collision 96%, wall_collision 4%]
+  Tile Coding  × local       3.26 ±  0.33  max   7  seeds 5  [self_collision 45%, wall_collision 34%, max_steps 22%]
+  Tile Coding  × extended    1.21 ±  0.08  max   3  seeds 5  [self_collision 39%, max_steps 38%, wall_collision 23%]
+  Double DQN   × compact    27.66 ±  1.07  max  56  seeds 5  [self_collision 97%, wall_collision 3%]
+  Double DQN   × compact_relative  27.40 ±  2.73  max  65  seeds 5  [self_collision 97%, wall_collision 3%]
+  Double DQN   × local      24.71 ±  2.36  max  54  seeds 5  [self_collision 82%, wall_collision 18%]
+  Double DQN   × extended   32.21 ±  1.47  max  60  seeds 5  [self_collision 88%, wall_collision 12%, max_steps 0%]
