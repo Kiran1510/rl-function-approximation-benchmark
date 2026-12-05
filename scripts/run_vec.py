@@ -13,7 +13,7 @@ writes the outputs in the reference formats:
 so scripts/evaluate.py, scripts/compare.py and scripts/generate_plots.py work
 on them unchanged, e.g.
 
-    python scripts/run_vec.py                                  # everything
+    python scripts/run_vec.py --jobs 10                        # everything, 10 configs at a time
     python scripts/run_vec.py --algo dqn --rep extended        # one configuration
     python scripts/evaluate.py --weights-dir weights_vec --save results_vec/evaluation_greedy.json
     python scripts/compare_vec.py                              # JAX vs reference
@@ -156,6 +156,9 @@ def main():
     parser.add_argument("--weights-dir", default=WEIGHTS_DIR)
     parser.add_argument("--chunk", type=int, default=4096, help="Steps per compiled call")
     parser.add_argument("--resume", action="store_true", help="Skip configurations already written")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="Configurations trained at once, each in its own single-threaded "
+                             "process (default 1). Use the number of CPU cores.")
     args = parser.parse_args()
 
     tuned = load_tuned_alphas(args.tuned_path)
@@ -165,14 +168,34 @@ def main():
     print(f"JAX {jax.__version__} on {jax.devices()}; {len(algos) * len(reps)} configurations "
           f"x {len(seeds)} seeds, {args.episodes} episodes", flush=True)
     total = time.time()
+    todo = []
     for algo in algos:
         for rep in reps:
             if args.resume and os.path.exists(result_path(algo, rep, args.results_dir)):
                 print(f"  skipping {ALGO_IDS[algo]}__{rep} (exists)")
                 continue
-            run_one(algo, rep, tuned[algo][rep], seeds, args.episodes,
-                    args.results_dir, args.weights_dir, args.chunk)
+            todo.append((algo, rep, tuned[algo][rep], seeds, args.episodes,
+                         args.results_dir, args.weights_dir, args.chunk))
+    # Slowest first (networks, then the joint tile coder) so the pool stays busy
+    cost = {"dqn": 6, "nsarsa": 5, "tile_joint": 3}
+    todo.sort(key=lambda t: -cost.get(t[0], 1))
+    if args.jobs <= 1:
+        for t in todo:
+            run_one(*t)
+    else:
+        import multiprocessing as mp
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        os.environ["XLA_FLAGS"] = ("--xla_cpu_multi_thread_eigen=false "
+                                   "intra_op_parallelism_threads=1")
+        with ProcessPoolExecutor(args.jobs, mp_context=mp.get_context("spawn")) as pool:
+            futures = {pool.submit(_worker, t): t for t in todo}
+            for f in as_completed(futures):
+                f.result()   # re-raise worker errors
     print(f"Done in {(time.time() - total) / 60:.1f} min")
+
+
+def _worker(task):
+    run_one(*task)
 
 
 if __name__ == "__main__":
