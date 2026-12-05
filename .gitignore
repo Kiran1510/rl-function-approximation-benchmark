@@ -11,10 +11,12 @@ CLAUDE.md
 
 # Experiment outputs: the compressed result files (results/*.json.gz) and the
 # tuned step sizes (results/tuned_alphas.json, which also records every sweep
-# score) are committed; other plain JSON and run logs are not.
+# score), the greedy evaluation and the comparisons are committed; other
+# plain JSON and run logs are not.
 *.json
 !results/tuned_alphas.json
 !results/evaluation_*.json
+!results/comparisons.json
 results/*.log
 # Per-seed checkpoints for --resume; the combined results/*.json.gz hold the same data
 results/seeds/

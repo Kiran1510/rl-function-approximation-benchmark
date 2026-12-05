@@ -1,0 +1,173 @@
+Greedy evaluation: 100 games per seed, epsilon=0.0.
+Intervals: 95% BCa bootstrap (10000 resamples) and 95% t-interval.
+
+PRIMARY (exact sign-flip test, Holm-adjusted over the family):
+  P1  frame effect, linear SARSA, Local                     +36.31  BCa [ +35.56,  +37.00]  t [ +35.44,  +37.18]  p=0.0020  p_holm=0.0078  clear
+  P2  frame effect, linear SARSA, Extended                  +39.62  BCa [ +36.98,  +42.17]  t [ +36.42,  +42.83]  p=0.0020  p_holm=0.0078  clear
+  P3  double_dqn - neural_sarsa, mean over representations   +2.69  BCa [  +1.75,   +3.52]  t [  +1.62,   +3.76]  p=0.0020  p_holm=0.0078  clear
+  P4  tile_subset - tile_joint, mean over representations   +25.72  BCa [ +25.21,  +26.20]  t [ +25.11,  +26.33]  p=0.0020  p_holm=0.0078  clear
+
+EXPLORATORY (intervals only; not tested)
+Per policy: mean, BCa 95%
+  random                              0.11  [  0.09,   0.13]  n=10
+  heuristic                          26.83  [ 26.14,  27.26]  n=10
+  planning                           62.92  [ 62.03,  63.65]  n=10
+  planning_ceiling                  117.33  [114.89, 119.35]  n=10
+  linear/compact                      7.02  [  4.15,   9.76]  n=10
+  linear/compact_relative            29.28  [ 28.36,  31.01]  n=10
+  linear/local                        0.44  [  0.27,   0.66]  n=10
+  linear/local_relative              36.75  [ 36.04,  37.41]  n=10
+  linear/extended                     4.43  [  2.17,   7.04]  n=10
+  linear/extended_relative           44.06  [ 43.27,  44.79]  n=10
+  linear_adam/compact                 1.25  [  0.34,   3.59]  n=10
+  linear_adam/compact_relative       23.09  [ 15.42,  27.63]  n=10
+  linear_adam/local                   0.81  [  0.49,   1.24]  n=10
+  linear_adam/local_relative         38.22  [ 37.33,  38.95]  n=10
+  linear_adam/extended                5.28  [  3.02,   7.59]  n=10
+  linear_adam/extended_relative      35.86  [ 32.12,  39.30]  n=10
+  tile_joint/compact                 28.50  [ 27.51,  29.56]  n=10
+  tile_joint/compact_relative        28.53  [ 27.02,  29.92]  n=10
+  tile_joint/local                    5.01  [  4.84,   5.11]  n=10
+  tile_joint/local_relative           5.03  [  4.79,   5.26]  n=10
+  tile_joint/extended                 1.53  [  1.48,   1.57]  n=10
+  tile_joint/extended_relative        1.48  [  1.44,   1.51]  n=10
+  tile_subset/compact                28.00  [ 26.50,  29.10]  n=10
+  tile_subset/compact_relative       32.18  [ 30.60,  33.77]  n=10
+  tile_subset/local                  33.90  [ 32.12,  35.63]  n=10
+  tile_subset/local_relative         37.93  [ 36.21,  39.13]  n=10
+  tile_subset/extended               44.58  [ 44.02,  45.23]  n=10
+  tile_subset/extended_relative      47.80  [ 46.66,  48.72]  n=10
+  nsarsa/compact                     21.50  [ 13.16,  24.22]  n=10
+  nsarsa/compact_relative            23.96  [ 22.25,  26.02]  n=10
+  nsarsa/local                       40.25  [ 38.47,  41.49]  n=10
+  nsarsa/local_relative              39.85  [ 38.89,  41.21]  n=10
+  nsarsa/extended                    47.75  [ 47.01,  48.67]  n=10
+  nsarsa/extended_relative           47.06  [ 45.57,  48.60]  n=10
+  dqn/compact                        31.67  [ 29.63,  33.72]  n=10
+  dqn/compact_relative               28.33  [ 26.51,  30.65]  n=10
+  dqn/local                          39.42  [ 38.80,  40.46]  n=10
+  dqn/local_relative                 40.23  [ 39.14,  41.65]  n=10
+  dqn/extended                       47.05  [ 46.07,  48.08]  n=10
+  dqn/extended_relative              49.78  [ 49.45,  50.16]  n=10
+
+Frame effect (relative - absolute): mean difference, BCa 95%, t 95%
+  dqn/compact_relative             - dqn/compact                    -3.34  [  -6.08,   -0.84]  [  -6.53,   -0.15]
+  dqn/local_relative               - dqn/local                      +0.81  [  -0.98,   +2.13]  [  -1.04,   +2.66]
+  dqn/extended_relative            - dqn/extended                   +2.73  [  +1.54,   +3.94]  [  +1.28,   +4.17]
+  linear/compact_relative          - linear/compact                +22.25  [ +19.29,  +25.08]  [ +18.77,  +25.74]
+  linear/local_relative            - linear/local                  +36.31  [ +35.57,  +36.98]  [ +35.44,  +37.18]
+  linear/extended_relative         - linear/extended               +39.62  [ +36.90,  +42.10]  [ +36.42,  +42.83]
+  linear_adam/compact_relative     - linear_adam/compact           +21.84  [ +14.45,  +26.14]  [ +15.17,  +28.51]
+  linear_adam/local_relative       - linear_adam/local             +37.41  [ +36.63,  +38.04]  [ +36.56,  +38.26]
+  linear_adam/extended_relative    - linear_adam/extended          +30.58  [ +26.08,  +34.33]  [ +25.57,  +35.59]
+  nsarsa/compact_relative          - nsarsa/compact                 +2.47  [  -0.47,  +10.47]  [  -3.05,   +7.99]
+  nsarsa/local_relative            - nsarsa/local                   -0.39  [  -2.40,   +1.88]  [  -3.04,   +2.25]
+  nsarsa/extended_relative         - nsarsa/extended                -0.69  [  -2.21,   +1.18]  [  -2.73,   +1.34]
+  tile_joint/compact_relative      - tile_joint/compact             +0.03  [  -1.48,   +1.70]  [  -1.89,   +1.95]
+  tile_joint/local_relative        - tile_joint/local               +0.02  [  -0.20,   +0.24]  [  -0.24,   +0.29]
+  tile_joint/extended_relative     - tile_joint/extended            -0.06  [  -0.09,   +0.01]  [  -0.12,   +0.00]
+  tile_subset/compact_relative     - tile_subset/compact            +4.18  [  +2.08,   +5.93]  [  +1.80,   +6.56]
+  tile_subset/local_relative       - tile_subset/local              +4.03  [  +2.35,   +6.29]  [  +1.67,   +6.40]
+  tile_subset/extended_relative    - tile_subset/extended           +3.22  [  +2.15,   +4.67]  [  +1.72,   +4.73]
+
+Learner contrasts: mean difference, BCa 95%, t 95%
+  dqn/compact                      - nsarsa/compact                +10.17  [  +6.58,  +16.15]  [  +4.56,  +15.79]   (replay, target network, Double-Q target, batch 64 vs 1)
+  dqn/compact_relative             - nsarsa/compact_relative        +4.37  [  +1.05,   +7.38]  [  +0.47,   +8.26]   (replay, target network, Double-Q target, batch 64 vs 1)
+  dqn/local                        - nsarsa/local                   -0.82  [  -2.40,   +1.96]  [  -3.32,   +1.68]   (replay, target network, Double-Q target, batch 64 vs 1)
+  dqn/local_relative               - nsarsa/local_relative          +0.38  [  -1.68,   +2.46]  [  -2.14,   +2.90]   (replay, target network, Double-Q target, batch 64 vs 1)
+  dqn/extended                     - nsarsa/extended                -0.70  [  -1.77,   +0.49]  [  -2.08,   +0.69]   (replay, target network, Double-Q target, batch 64 vs 1)
+  dqn/extended_relative            - nsarsa/extended_relative       +2.72  [  +1.53,   +4.16]  [  +1.11,   +4.33]   (replay, target network, Double-Q target, batch 64 vs 1)
+  nsarsa/compact                   - linear_adam/compact           +20.25  [ +13.08,  +23.13]  [ +14.98,  +25.52]   (the network (same online SARSA, Adam, Huber))
+  nsarsa/compact_relative          - linear_adam/compact_relative   +0.88  [  -3.65,   +8.18]  [  -5.92,   +7.67]   (the network (same online SARSA, Adam, Huber))
+  nsarsa/local                     - linear_adam/local             +39.43  [ +37.28,  +40.68]  [ +37.46,  +41.40]   (the network (same online SARSA, Adam, Huber))
+  nsarsa/local_relative            - linear_adam/local_relative     +1.63  [  +0.47,   +2.81]  [  +0.20,   +3.06]   (the network (same online SARSA, Adam, Huber))
+  nsarsa/extended                  - linear_adam/extended          +42.47  [ +39.63,  +44.66]  [ +39.46,  +45.48]   (the network (same online SARSA, Adam, Huber))
+  nsarsa/extended_relative         - linear_adam/extended_relative  +11.20  [  +7.54,  +15.32]  [  +6.47,  +15.93]   (the network (same online SARSA, Adam, Huber))
+  linear_adam/compact              - linear/compact                 -5.78  [  -8.18,   -3.34]  [  -8.76,   -2.79]   (optimizer and loss (same linear model))
+  linear_adam/compact_relative     - linear/compact_relative        -6.19  [ -13.37,   -1.90]  [ -12.80,   +0.43]   (optimizer and loss (same linear model))
+  linear_adam/local                - linear/local                   +0.37  [  -0.02,   +0.88]  [  -0.17,   +0.91]   (optimizer and loss (same linear model))
+  linear_adam/local_relative       - linear/local_relative          +1.47  [  +0.20,   +2.43]  [  +0.13,   +2.80]   (optimizer and loss (same linear model))
+  linear_adam/extended             - linear/extended                +0.85  [  -3.49,   +3.84]  [  -3.56,   +5.26]   (optimizer and loss (same linear model))
+  linear_adam/extended_relative    - linear/extended_relative       -8.20  [ -11.93,   -4.46]  [ -12.69,   -3.70]   (optimizer and loss (same linear model))
+  tile_subset/compact              - tile_joint/compact             -0.50  [  -2.34,   +1.23]  [  -2.70,   +1.70]   (tiling structure)
+  tile_subset/compact_relative     - tile_joint/compact_relative    +3.65  [  +0.99,   +5.15]  [  +1.27,   +6.04]   (tiling structure)
+  tile_subset/local                - tile_joint/local              +28.89  [ +27.19,  +30.54]  [ +26.80,  +30.98]   (tiling structure)
+  tile_subset/local_relative       - tile_joint/local_relative     +32.90  [ +30.97,  +34.20]  [ +30.99,  +34.81]   (tiling structure)
+  tile_subset/extended             - tile_joint/extended           +43.05  [ +42.52,  +43.71]  [ +42.34,  +43.75]   (tiling structure)
+  tile_subset/extended_relative    - tile_joint/extended_relative  +46.33  [ +45.18,  +47.19]  [ +45.12,  +47.53]   (tiling structure)
+
+Against baselines: mean difference, BCa 95%, t 95%
+  linear/compact                   - heuristic                     -19.80  [ -22.89,  -16.83]  [ -23.52,  -16.09]
+  linear/compact                   - planning                      -55.90  [ -59.21,  -52.43]  [ -60.03,  -51.77]
+  linear/compact_relative          - heuristic                      +2.45  [  +1.28,   +5.00]  [  +0.42,   +4.47]
+  linear/compact_relative          - planning                      -33.65  [ -35.08,  -32.05]  [ -35.52,  -31.77]
+  linear/local                     - heuristic                     -26.39  [ -26.95,  -25.57]  [ -27.19,  -25.58]
+  linear/local                     - planning                      -62.48  [ -63.33,  -61.69]  [ -63.48,  -61.48]
+  linear/local_relative            - heuristic                      +9.93  [  +9.05,  +11.15]  [  +8.68,  +11.17]
+  linear/local_relative            - planning                      -26.17  [ -27.21,  -24.93]  [ -27.57,  -24.77]
+  linear/extended                  - heuristic                     -22.40  [ -24.95,  -19.31]  [ -25.85,  -18.95]
+  linear/extended                  - planning                      -58.49  [ -61.49,  -55.41]  [ -62.19,  -54.79]
+  linear/extended_relative         - heuristic                     +17.23  [ +16.12,  +17.96]  [ +16.15,  +18.31]
+  linear/extended_relative         - planning                      -18.87  [ -19.79,  -17.49]  [ -20.22,  -17.52]
+  linear_adam/compact              - heuristic                     -25.58  [ -26.52,  -23.64]  [ -27.17,  -23.99]
+  linear_adam/compact              - planning                      -61.67  [ -63.15,  -58.60]  [ -64.19,  -59.16]
+  linear_adam/compact_relative     - heuristic                      -3.74  [ -11.98,   +0.84]  [ -11.00,   +3.52]
+  linear_adam/compact_relative     - planning                      -39.83  [ -48.39,  -34.89]  [ -47.50,  -32.17]
+  linear_adam/local                - heuristic                     -26.02  [ -26.61,  -25.08]  [ -26.92,  -25.12]
+  linear_adam/local                - planning                      -62.11  [ -63.00,  -61.21]  [ -63.19,  -61.03]
+  linear_adam/local_relative       - heuristic                     +11.39  [ +10.62,  +12.49]  [ +10.27,  +12.52]
+  linear_adam/local_relative       - planning                      -24.70  [ -26.02,  -23.76]  [ -26.05,  -23.36]
+  linear_adam/extended             - heuristic                     -21.55  [ -23.81,  -19.24]  [ -24.34,  -18.75]
+  linear_adam/extended             - planning                      -57.64  [ -59.86,  -55.15]  [ -60.51,  -54.78]
+  linear_adam/extended_relative    - heuristic                      +9.03  [  +5.28,  +12.64]  [  +4.55,  +13.51]
+  linear_adam/extended_relative    - planning                      -27.06  [ -30.98,  -23.33]  [ -31.75,  -22.37]
+  tile_joint/compact               - heuristic                      +1.67  [  +0.61,   +2.71]  [  +0.41,   +2.94]
+  tile_joint/compact               - planning                      -34.42  [ -35.68,  -33.19]  [ -35.96,  -32.88]
+  tile_joint/compact_relative      - heuristic                      +1.70  [  -0.05,   +2.94]  [  -0.09,   +3.50]
+  tile_joint/compact_relative      - planning                      -34.39  [ -36.44,  -32.81]  [ -36.60,  -32.19]
+  tile_joint/local                 - heuristic                     -21.82  [ -22.31,  -21.10]  [ -22.54,  -21.10]
+  tile_joint/local                 - planning                      -57.92  [ -58.66,  -57.03]  [ -58.90,  -56.93]
+  tile_joint/local_relative        - heuristic                     -21.80  [ -22.40,  -21.07]  [ -22.62,  -20.98]
+  tile_joint/local_relative        - planning                      -57.89  [ -58.73,  -56.99]  [ -58.94,  -56.85]
+  tile_joint/extended              - heuristic                     -25.29  [ -25.71,  -24.63]  [ -25.93,  -24.65]
+  tile_joint/extended              - planning                      -61.39  [ -62.12,  -60.52]  [ -62.36,  -60.41]
+  tile_joint/extended_relative     - heuristic                     -25.35  [ -25.78,  -24.68]  [ -25.99,  -24.71]
+  tile_joint/extended_relative     - planning                      -61.45  [ -62.21,  -60.53]  [ -62.46,  -60.43]
+  tile_subset/compact              - heuristic                      +1.17  [  -0.02,   +2.35]  [  -0.27,   +2.61]
+  tile_subset/compact              - planning                      -34.92  [ -36.69,  -33.61]  [ -36.76,  -33.09]
+  tile_subset/compact_relative     - heuristic                      +5.35  [  +3.64,   +7.17]  [  +3.16,   +7.54]
+  tile_subset/compact_relative     - planning                      -30.74  [ -32.53,  -28.52]  [ -33.20,  -28.29]
+  tile_subset/local                - heuristic                      +7.07  [  +5.40,   +8.54]  [  +5.15,   +8.99]
+  tile_subset/local                - planning                      -29.02  [ -30.69,  -26.87]  [ -31.35,  -26.70]
+  tile_subset/local_relative       - heuristic                     +11.10  [  +9.76,  +12.16]  [  +9.68,  +12.53]
+  tile_subset/local_relative       - planning                      -24.99  [ -26.67,  -23.37]  [ -27.02,  -22.96]
+  tile_subset/extended             - heuristic                     +17.75  [ +17.07,  +18.59]  [ +16.83,  +18.67]
+  tile_subset/extended             - planning                      -18.34  [ -19.38,  -17.50]  [ -19.51,  -17.18]
+  tile_subset/extended_relative    - heuristic                     +20.97  [ +19.59,  +22.06]  [ +19.52,  +22.43]
+  tile_subset/extended_relative    - planning                      -15.12  [ -16.12,  -13.56]  [ -16.62,  -13.62]
+  nsarsa/compact                   - heuristic                      -5.33  [ -13.55,   -2.41]  [ -10.96,   +0.29]
+  nsarsa/compact                   - planning                      -41.43  [ -49.53,  -38.47]  [ -46.99,  -35.87]
+  nsarsa/compact_relative          - heuristic                      -2.86  [  -4.70,   -0.27]  [  -5.49,   -0.24]
+  nsarsa/compact_relative          - planning                      -38.96  [ -41.13,  -37.03]  [ -41.42,  -36.50]
+  nsarsa/local                     - heuristic                     +13.42  [ +11.42,  +14.91]  [ +11.31,  +15.52]
+  nsarsa/local                     - planning                      -22.68  [ -24.80,  -21.13]  [ -24.87,  -20.49]
+  nsarsa/local_relative            - heuristic                     +13.02  [ +12.32,  +14.41]  [ +11.85,  +14.20]
+  nsarsa/local_relative            - planning                      -23.07  [ -24.40,  -20.98]  [ -25.07,  -21.08]
+  nsarsa/extended                  - heuristic                     +20.92  [ +20.29,  +21.63]  [ +20.10,  +21.74]
+  nsarsa/extended                  - planning                      -15.17  [ -15.83,  -14.26]  [ -16.10,  -14.25]
+  nsarsa/extended_relative         - heuristic                     +20.23  [ +18.55,  +21.61]  [ +18.40,  +22.07]
+  nsarsa/extended_relative         - planning                      -15.86  [ -16.98,  -14.28]  [ -17.49,  -14.24]
+  dqn/compact                      - heuristic                      +4.84  [  +2.49,   +6.91]  [  +2.14,   +7.55]
+  dqn/compact                      - planning                      -31.25  [ -33.23,  -28.62]  [ -34.00,  -28.50]
+  dqn/compact_relative             - heuristic                      +1.50  [  -0.11,   +3.89]  [  -0.85,   +3.85]
+  dqn/compact_relative             - planning                      -34.59  [ -36.61,  -31.61]  [ -37.55,  -31.64]
+  dqn/local                        - heuristic                     +12.59  [ +11.83,  +13.41]  [ +11.63,  +13.56]
+  dqn/local                        - planning                      -23.50  [ -24.39,  -22.58]  [ -24.61,  -22.39]
+  dqn/local_relative               - heuristic                     +13.40  [ +12.03,  +15.32]  [ +11.44,  +15.37]
+  dqn/local_relative               - planning                      -22.69  [ -24.00,  -21.25]  [ -24.36,  -21.02]
+  dqn/extended                     - heuristic                     +20.23  [ +19.06,  +21.54]  [ +18.73,  +21.73]
+  dqn/extended                     - planning                      -15.87  [ -16.88,  -14.91]  [ -17.07,  -14.67]
+  dqn/extended_relative            - heuristic                     +22.95  [ +22.42,  +23.69]  [ +22.19,  +23.71]
+  dqn/extended_relative            - planning                      -13.14  [ -14.10,  -12.27]  [ -14.26,  -12.03]
+
+Written to results/comparisons.json
