@@ -30,3 +30,4 @@ paper/*.log
 paper/*.out
 paper/*.synctex.gz
 .venv-jax/
+results_vec/*.log

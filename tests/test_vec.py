@@ -32,6 +32,11 @@ from snake_rl.agents.linear_sarsa import LinearSarsaAgent
 from snake_rl.utils.experiment import ExperimentConfig, get_epsilon
 
 if HAS_JAX:
+    import torch
+    from snake_rl.agents.tile_sarsa import TileCodingSarsaAgent
+    from snake_rl.agents.neural_sarsa import NeuralSarsaAgent
+    from snake_rl.agents.double_dqn import DoubleDQNAgent
+    from snake_rl.vec import learners as L
     from snake_rl.vec import env as venv
     from snake_rl.vec.features import FEATURES
     from snake_rl.vec.train import Learner, epsilon, linear_learner, make_trainer
@@ -222,7 +227,7 @@ class TestVecLinearUpdates:
         ref_rep = REPRESENTATIONS["extended"]()
         ref = LinearSarsaAgent(ref_rep, alpha=0.01, seed=0)
         lrn = linear_learner(126, 0.01)
-        p = {**lrn.init(jax.random.PRNGKey(0)), "w": jnp.asarray(ref.w.reshape(3, 126))}
+        p = {**lrn.init(jax.random.PRNGKey(0), {}), "w": jnp.asarray(ref.w.reshape(3, 126))}
         upd, feat = jax.jit(lrn.update), FEATURES["extended"][0]
         env = SnakeEnv(grid_size=12, max_steps_factor=3, seed=3)
         act = _policy(np.random.default_rng(2))
@@ -242,17 +247,22 @@ class TestVecLinearUpdates:
 def _probe_learner(values=(1.0, 5.0, 3.0)):
     """Action values are fixed numbers (ignoring the features). An update records
     the target and action it received and then makes action 2 the best."""
-    def init(key):
-        return {"b": jnp.asarray(values, jnp.float32), "target": jnp.array(jnp.nan),
-                "action": jnp.array(-1, jnp.int32)}
+    def init(key, const):
+        return {"b": jnp.asarray(values, jnp.float32), "target": jnp.array(jnp.nan, jnp.float32),
+                "action": jnp.array(-1, jnp.int32), "ends": jnp.array(0, jnp.int32)}
 
     def qvals(p, phi):
         return p["b"]
 
-    def update(p, phi, a, target):
-        return {"b": p["b"].at[2].add(100.0), "target": target, "action": a}
+    def update(p, phi, a, r, phi2, a2, term, key, active=True):
+        target = r + 0.95 * p["b"][a2] * (1.0 - term.astype(jnp.float32))
+        new = {**p, "b": p["b"].at[2].add(100.0), "target": target, "action": a}
+        return jax.tree.map(lambda x, y: jnp.where(active, x, y), new, p)
 
-    return Learner(init, qvals, update) if HAS_JAX else None
+    def episode_end(p, end=True):
+        return {**p, "ends": p["ends"] + jnp.asarray(end, jnp.int32)}
+
+    return Learner(init, qvals, update, episode_end) if HAS_JAX else None
 
 
 class TestVecLoopSemantics:
@@ -261,7 +271,7 @@ class TestVecLoopSemantics:
     def _setup(self, **state_kw):
         init_one, step_one = make_trainer("compact", _probe_learner(), n_episodes=5,
                                           eps_start=0.0, eps_end=0.0, single=True)
-        c = init_one(jax.random.PRNGKey(0))
+        c = init_one(jax.random.PRNGKey(0), {})
         st = c.state._replace(**{k: jnp.asarray(v, jnp.int32) for k, v in state_kw.items()})
         return c._replace(state=st, action=jnp.array(0, jnp.int32)), step_one
 
@@ -309,6 +319,7 @@ class TestVecLoopSemantics:
         c, step = self._setup(food=[0, 0], steps=1199)
         c2, _ = step(c, None)
         assert int(c2.action) == 2
+        assert int(c2.params["ends"]) == 1                                # episode_end called once
         assert int(c2.state.steps) == 0 and int(c2.state.length) == 3     # fresh game
         assert float(c2.ep_reward) == 0.0
 
@@ -329,6 +340,254 @@ class TestVecLoopSemantics:
         same = jax.tree.map(lambda a, b: bool(jnp.all(a == b) | jnp.all(jnp.isnan(a) & jnp.isnan(b))),
                             c2._replace(key=c.key), c)
         assert all(jax.tree.leaves(same))
+
+    def test_finished_agents_frozen_for_every_learner(self):
+        """A finished agent's parameters (incl. the DQN buffer) do not change."""
+        if _skip():
+            return
+        for name, lrn in (("linear", L.linear(11, 0.01)[0]), ("nsarsa", L.neural_sarsa(11, 1e-3)),
+                          ("dqn", L.double_dqn(11, 1e-3, min_buffer=1)),
+                          ("subset", L.tile_subset(11, 0.1, 55)[0])):
+            const = L.subset_tile_consts("compact", 0) if name == "subset" else {}
+            init_one, step_one = make_trainer("compact", lrn, n_episodes=3, single=True)
+            c = init_one(jax.random.PRNGKey(0), const)
+            c = c._replace(episode=jnp.array(3, jnp.int32))
+            c2, _ = step_one(c, None)
+            same = jax.tree.map(lambda a, b: bool(jnp.all(a == b)), c2.params, c.params)
+            assert all(jax.tree.leaves(same)), name
+
+
+def _transitions(n_episodes=6, grid_size=12, seed=3):
+    """(obs, a, r, obs2, a2, term) from reference games."""
+    env = SnakeEnv(grid_size=grid_size, max_steps_factor=3, seed=seed)
+    act = _policy(np.random.default_rng(7))
+    out = []
+    for _ in range(n_episodes):
+        obs, _ = env.reset()
+        a = act(obs)
+        while not env.done:
+            obs2, r, term, trunc, _ = env.step(a)
+            a2 = 0 if term else act(obs2)
+            out.append((obs, a, r, obs2, a2, term))
+            obs, a = obs2, a2
+    return out
+
+
+def _jx(obs, rep):
+    return FEATURES[rep][0](venv.from_obs(obs))
+
+
+class TestVecTileCoders:
+
+    def test_subset_tiles_and_updates_match_reference(self):
+        if _skip():
+            return
+        for rep in ("compact_relative", "local", "extended_relative"):
+            ref = TileCodingSarsaAgent(REPRESENTATIONS[rep](), coder="subset", subsets="structured",
+                                       max_size=262_144, alpha=0.1, seed=4)
+            lrn, tiles = L.tile_subset(REPRESENTATIONS[rep]().state_dim, 0.1, ref.n_tilings)
+            p = lrn.init(jax.random.PRNGKey(0), L.subset_tile_consts(rep, seed=4))
+            ref.w = np.random.default_rng(0).normal(0, 0.1, ref.w.shape).astype(np.float32)
+            upd, tl = jax.jit(lrn.update), jax.jit(tiles)
+            for obs, a, r, obs2, a2, term in _transitions(n_episodes=3):
+                p = {**p, "w": jnp.asarray(ref.w)}
+                phi = _jx(obs, rep)
+                for b in range(3):
+                    assert np.array_equal(np.asarray(tl(p, phi, b)), ref._get_tiles(obs, b))
+                p = upd(p, phi, a, r, _jx(obs2, rep), a2, jnp.asarray(term), None)
+                ref.update(obs, a, r, obs2, a2, term)
+                assert np.allclose(np.asarray(p["w"]), ref.w, atol=1e-5)
+
+    def test_numpy_style_duplicate_index_update(self):
+        if _skip():
+            return
+        w = jnp.zeros(4, jnp.float32)
+        out = L._tile_update(w, jnp.array([1, 1, 2]), 0.5, 2.0)
+        ref = np.zeros(4, np.float32)
+        ref[[1, 1, 2]] += 0.5 * 2.0
+        assert np.allclose(np.asarray(out), ref)          # index 1 incremented once
+
+    def test_python_tuple_hash_replicated(self):
+        if _skip():
+            return
+        rng = np.random.default_rng(0)
+        items = rng.integers(0, 5, size=(500, 130))
+        got = np.asarray(L.py_tuple_hash_mod(jnp.asarray(items), 262_144))
+        want = np.array([hash(tuple(int(v) for v in row)) % 262_144 for row in items])
+        assert np.array_equal(got, want)
+
+    def test_joint_tiles_and_updates_match_reference(self):
+        if _skip():
+            return
+        for rep, n_tilings in (("compact", 8), ("extended", 4)):
+            ref = TileCodingSarsaAgent(REPRESENTATIONS[rep](), coder="joint", n_tilings=n_tilings,
+                                       max_size=262_144, alpha=0.05, seed=1)
+            ref.initialize(SnakeEnv(grid_size=20, max_steps_factor=3, seed=1001))
+            lrn, tiles = L.tile_joint(rep, REPRESENTATIONS[rep]().state_dim, 0.05, n_tilings)
+            p = {"w": jnp.zeros(262_144, jnp.float32),
+                 "fmin": jnp.asarray(ref.tile_rep.feature_min, jnp.float32),
+                 "fmax": jnp.asarray(ref.tile_rep.feature_max, jnp.float32)}
+            ref.w = np.random.default_rng(0).normal(0, 0.1, ref.w.shape).astype(np.float32)
+            upd, tl = jax.jit(lrn.update), jax.jit(tiles)
+            for obs, a, r, obs2, a2, term in _transitions(n_episodes=2):
+                p = {**p, "w": jnp.asarray(ref.w)}
+                phi = _jx(obs, rep)
+                for b in range(3):
+                    assert np.array_equal(np.asarray(tl(p, phi, b)), ref._get_tiles(obs, b))
+                p = upd(p, phi, a, r, _jx(obs2, rep), a2, jnp.asarray(term), None)
+                ref.update(obs, a, r, obs2, a2, term)
+                assert np.allclose(np.asarray(p["w"]), ref.w, atol=1e-5)
+
+    def test_sampled_normalization_like_reference(self):
+        """Same sampling procedure as the reference initialize_ranges.
+
+        Compact's features are binary and all observed, so its ranges are exact.
+        For extended, the range ends are extremes of rare states (e.g. one window
+        cell being a wall shows up in ~1% of walks), so they differ between seeds
+        in the reference itself; the test compares the random walks instead.
+        """
+        if _skip():
+            return
+        ref = TileCodingSarsaAgent(REPRESENTATIONS["compact"](), coder="joint", n_tilings=4, seed=0)
+        ref.initialize(SnakeEnv(grid_size=20, max_steps_factor=3, seed=1000))
+        fmin, fmax = jax.jit(lambda k: L.sample_normalization(k, FEATURES["compact"][0]))(
+            jax.random.PRNGKey(0))
+        assert np.allclose(np.asarray(fmin), ref.tile_rep.feature_min)
+        assert np.allclose(np.asarray(fmax), ref.tile_rep.feature_max)
+
+        # Extended: walk extents (max distance of the head from the centre)
+        env = SnakeEnv(grid_size=20, max_steps_factor=3, seed=1000)
+        ref_d = []
+        for _ in range(1000):
+            obs, _ = env.reset()
+            d = 0
+            for _ in range(10):
+                if env.done:
+                    break
+                obs, _, _, _, _ = env.step(env.rng.integers(3))
+                d = max(d, abs(obs["snake"][0][0] - 10), abs(obs["snake"][0][1] - 10))
+            ref_d.append(d)
+        f_ext = FEATURES["extended"][0]
+
+        def walk(k):
+            kr, kk = jax.random.split(k)
+            s = venv.reset(kr, 20)
+
+            def stp(c, kk):
+                s, done, d = c
+                ka, ke = jax.random.split(kk)
+                ns, _, t, tr, _ = venv.step(s, jax.random.randint(ka, (), 0, 3), ke, 1200)
+                ok = ~done
+                s = jax.tree.map(lambda x, y: jnp.where(ok, x, y), ns, s)
+                d = jnp.where(ok, jnp.maximum(d, jnp.abs(ns.head - 10).max()), d)
+                return (s, done | t | tr, d), None
+
+            (_, _, d), _ = jax.lax.scan(stp, (s, jnp.array(False), jnp.array(0)),
+                                        jax.random.split(kk, 10))
+            return d
+
+        jd = np.asarray(jax.jit(jax.vmap(walk))(jax.random.split(jax.random.PRNGKey(0), 1000)))
+        assert abs(jd.mean() - np.mean(ref_d)) < 0.15
+        assert abs((jd >= 7).mean() - np.mean(np.array(ref_d) >= 7)) < 0.03
+        fmin, fmax = jax.jit(lambda k: L.sample_normalization(k, f_ext))(jax.random.PRNGKey(0))
+        assert np.all(np.asarray(fmax) > np.asarray(fmin))
+
+
+def _net_to_jax(qnet):
+    layers = [m for m in qnet.net if isinstance(m, torch.nn.Linear)]
+    return [(jnp.asarray(l.weight.detach().numpy()), jnp.asarray(l.bias.detach().numpy()))
+            for l in layers]
+
+
+def _opt_to_jax(optimizer, qnet):
+    layers = [m for m in qnet.net if isinstance(m, torch.nn.Linear)]
+    st = optimizer.state
+    if not st:
+        z = [(jnp.zeros_like(jnp.asarray(l.weight.detach().numpy())),
+              jnp.zeros_like(jnp.asarray(l.bias.detach().numpy()))) for l in layers]
+        return {"m": z, "v": z, "t": jnp.array(0, jnp.int32)}
+    m = [(jnp.asarray(st[l.weight]["exp_avg"].numpy()), jnp.asarray(st[l.bias]["exp_avg"].numpy()))
+         for l in layers]
+    v = [(jnp.asarray(st[l.weight]["exp_avg_sq"].numpy()),
+          jnp.asarray(st[l.bias]["exp_avg_sq"].numpy())) for l in layers]
+    t = int(st[layers[0].weight]["step"])
+    return {"m": m, "v": v, "t": jnp.array(t, jnp.int32)}
+
+
+def _close(jnet, qnet, atol=1e-5):
+    return all(np.allclose(np.asarray(w), tw, atol=atol) and np.allclose(np.asarray(b), tb, atol=atol)
+               for (w, b), (tw, tb) in zip(jnet, [(x[0].numpy(), x[1].numpy()) for x in
+                                                  [(l.weight.detach(), l.bias.detach()) for l in
+                                                   qnet.net if isinstance(l, torch.nn.Linear)]]))
+
+
+class TestVecNeural:
+
+    def test_init_distribution_like_torch(self):
+        if _skip():
+            return
+        net = L.mlp_init(jax.random.PRNGKey(0), (126, 256, 128, 3))
+        for (w, b), fan_in in zip(net, (126, 256, 128)):
+            bound = 1 / np.sqrt(fan_in)
+            assert float(jnp.abs(w).max()) <= bound and float(jnp.abs(w).max()) > 0.95 * bound
+            assert abs(float(w.std()) - bound / np.sqrt(3)) < 0.1 * bound
+
+    def test_neural_sarsa_updates_match_reference(self):
+        if _skip():
+            return
+        rep = "local_relative"
+        ref = NeuralSarsaAgent(REPRESENTATIONS[rep](), alpha=3e-4, seed=0)
+        lrn = L.neural_sarsa(113, 3e-4)
+        upd = jax.jit(lrn.update)
+        n = 0
+        for obs, a, r, obs2, a2, term in _transitions(n_episodes=3):
+            p = {"net": _net_to_jax(ref.q_net), "opt": _opt_to_jax(ref.optimizer, ref.q_net)}
+            p = upd(p, _jx(obs, rep), a, r, _jx(obs2, rep), a2, jnp.asarray(term), None)
+            ref.update(obs, a, r, obs2, a2, term)
+            assert _close(p["net"], ref.q_net), f"step {n}"
+            n += 1
+        assert n > 50
+
+    def test_double_dqn_batch_update_matches_reference(self):
+        if _skip():
+            return
+        rep = "extended"
+        trans = _transitions(n_episodes=10)[:200]
+        ref = DoubleDQNAgent(REPRESENTATIONS[rep](), alpha=1e-3, seed=0, min_buffer_size=64)
+        fixed = jnp.arange(64)
+        lrn = L.double_dqn(126, 1e-3, min_buffer=64, sampler=lambda key, size: fixed)
+        upd = jax.jit(lrn.update)
+        p = lrn.init(jax.random.PRNGKey(0), {})
+        p = {**p, "net": _net_to_jax(ref.q_net), "target": _net_to_jax(ref.target_net)}
+        # The reference samples randomly; make it use the first 64 transitions, in order
+        orig = ref.replay_buffer.sample
+        ref.replay_buffer.sample = lambda bs: _first(ref.replay_buffer, bs)
+        for k, (obs, a, r, obs2, a2, term) in enumerate(trans[:100]):
+            p = {**p, "opt": _opt_to_jax(ref.optimizer, ref.q_net), "net": _net_to_jax(ref.q_net)}
+            p = upd(p, _jx(obs, rep), a, r, _jx(obs2, rep), a2, jnp.asarray(term), None)
+            ref.update(obs, a, r, obs2, a2, term)
+            assert _close(p["net"], ref.q_net), f"transition {k}"
+        ref.replay_buffer.sample = orig
+
+    def test_double_dqn_target_sync_every_100_episodes(self):
+        if _skip():
+            return
+        lrn = L.double_dqn(11, 1e-3)
+        p = lrn.init(jax.random.PRNGKey(0), {})
+        p = {**p, "net": jax.tree.map(lambda x: x + 1.0, p["net"])}
+        end = jax.jit(lrn.episode_end)
+        for i in range(1, 101):
+            p = end(p)
+            synced = all(bool(jnp.all(a == b)) for a, b in
+                         zip(jax.tree.leaves(p["target"]), jax.tree.leaves(p["net"])))
+            assert synced == (i == 100), i
+
+
+def _first(buf, bs):
+    items = list(buf.buffer)[:bs]
+    s, a, r, s2, d = zip(*items)
+    return (np.array(s, np.float32), np.array(a, np.int64), np.array(r, np.float32),
+            np.array(s2, np.float32), np.array(d, np.float32))
 
 
 def run_all_tests():

@@ -15,10 +15,12 @@ Per step, for one agent (as in the reference loop):
     4. at the end of an episode, log it, move to the next episode's epsilon,
        reset, and choose the first action with the updated weights
 
-A learner is a set of pure functions for one agent:
-    init(key) -> params
+A learner (snake_rl.vec.learners) is a set of pure functions for one agent:
+    init(key, const) -> params
     qvals(params, phi) -> (3,) action values
-    update(params, phi, action, target) -> params
+    update(params, phi, a, r, phi2, a2, terminated, key) -> params
+    episode_end(params) -> params   (after every finished episode, like the
+                                     reference agents' on_episode_end)
 """
 
 from typing import Callable, NamedTuple
@@ -31,41 +33,7 @@ from snake_rl.vec import env as venv
 from snake_rl.vec.features import FEATURES
 
 
-class Learner(NamedTuple):
-    init: Callable
-    qvals: Callable
-    update: Callable
-
-
-# ------------------------------------------------------------------ learners
-
-def linear_learner(dim: int, alpha: float, optimizer: str = "sgd") -> Learner:
-    """Linear SARSA. Weights (3, dim): row a is action a's block of the reference
-    agent's one-hot-stacked weight vector. Initial weights ~ N(0, 0.01^2), as in
-    the reference. optimizer="adam": Adam (PyTorch defaults) on a Huber loss."""
-    b1, b2, eps = 0.9, 0.999, 1e-8
-
-    def init(key):
-        w = 0.01 * jax.random.normal(key, (3, dim), jnp.float32)
-        z = jnp.zeros_like(w)
-        return {"w": w, "m": z, "v": z, "t": jnp.array(0, jnp.int32)}
-
-    def qvals(p, phi):
-        return p["w"] @ phi
-
-    def update(p, phi, a, target):
-        delta = target - p["w"][a] @ phi
-        if optimizer == "sgd":
-            return {**p, "w": p["w"].at[a].add(alpha * delta * phi)}
-        g = jnp.zeros_like(p["w"]).at[a].set(-jnp.clip(delta, -1.0, 1.0) * phi)
-        t = p["t"] + 1
-        m = b1 * p["m"] + (1 - b1) * g
-        v = b2 * p["v"] + (1 - b2) * g * g
-        m_hat = m / (1 - b1 ** t)
-        v_hat = v / (1 - b2 ** t)
-        return {"w": p["w"] - alpha * m_hat / (jnp.sqrt(v_hat) + eps), "m": m, "v": v, "t": t}
-
-    return Learner(init, qvals, update)
+from snake_rl.vec.learners import Learner, linear_learner  # noqa: F401  (re-exported)
 
 
 # ------------------------------------------------------------------ training loop
@@ -117,10 +85,10 @@ def make_trainer(rep: str, learner: Learner, n_episodes: int, gamma: float = 0.9
     max_steps = max_steps_factor * grid_size * grid_size
     sched = lambda ep: epsilon(ep, n_episodes, eps_start, eps_end, decay_fraction)
 
-    def init_one(key):
+    def init_one(key, const):
         k_env, k_par, k_act, k_run = jax.random.split(key, 4)
         state = venv.reset(k_env, grid_size)
-        params = learner.init(k_par)
+        params = learner.init(k_par, const)
         phi = feat(state)
         a = act(learner, params, phi, sched(0), k_act)
         z = jnp.zeros(n_episodes)
@@ -130,17 +98,16 @@ def make_trainer(rep: str, learner: Learner, n_episodes: int, gamma: float = 0.9
 
     def step_one(c: Carry, _):
         active = c.episode < n_episodes
-        key, k_env, k_act, k_reset, k_act0 = jax.random.split(c.key, 5)
+        key, k_env, k_act, k_upd, k_reset, k_act0 = jax.random.split(c.key, 6)
         eps = sched(c.episode)
 
         ns, r, term, trunc, cause = venv.step(c.state, c.action, k_env, max_steps)
         phi2 = feat(ns)
-        a2 = act(learner, c.params, phi2, eps, k_act)
-        q_next = learner.qvals(c.params, phi2)[a2]
-        target = r + gamma * q_next * (1.0 - term.astype(jnp.float32))
-        params = learner.update(c.params, c.phi, c.action, target)
+        a2 = act(learner, c.params, phi2, eps, k_act)          # before the update, as the reference
+        params = learner.update(c.params, c.phi, c.action, r, phi2, a2, term, k_upd, active)
         ep_reward = c.ep_reward + r
         end = term | trunc
+        params = learner.episode_end(params, end & active)
 
         # End of episode: log, reset, first action of the next episode.
         # Logs are written in place at this episode's index (O(1) per step).
@@ -156,12 +123,14 @@ def make_trainer(rep: str, learner: Learner, n_episodes: int, gamma: float = 0.9
         a0 = act(learner, params, phi0, sched(episode), k_act0)
 
         pick = lambda new_ep, cont: jax.tree.map(lambda x, y: jnp.where(end, x, y), new_ep, cont)
-        moving = (pick(s0, ns), pick(phi0, phi2), pick(a0, a2), params, key, episode,
+        # Agents that have finished every episode do not change. Learners mask their own
+        # parameters (cheaply) through `active`; the small per-agent fields are masked here.
+        moving = (pick(s0, ns), pick(phi0, phi2), pick(a0, a2), key, episode,
                   jnp.where(end, 0.0, ep_reward))
-        frozen = (c.state, c.phi, c.action, c.params, c.key, c.episode, c.ep_reward)
-        # Agents that have finished every episode do not change
-        kept = jax.tree.map(lambda x, y: jnp.where(active, x, y), moving, frozen)
-        return Carry(*kept, scores=scores, steps=steps, rewards=rewards, causes=causes), None
+        frozen = (c.state, c.phi, c.action, c.key, c.episode, c.ep_reward)
+        st, ph, ac, ky, ep, er = jax.tree.map(lambda x, y: jnp.where(active, x, y), moving, frozen)
+        return Carry(st, ph, ac, params, ky, ep, er, scores=scores, steps=steps,
+                     rewards=rewards, causes=causes), None
 
     def run_chunk_one(c):
         c, _ = jax.lax.scan(step_one, c, None, length=chunk)
@@ -172,11 +141,21 @@ def make_trainer(rep: str, learner: Learner, n_episodes: int, gamma: float = 0.9
     return jax.jit(jax.vmap(init_one)), jax.jit(jax.vmap(run_chunk_one))
 
 
+def stack_consts(consts: list):
+    """Stack a list of per-agent constant dicts into one batched pytree."""
+    return jax.tree.map(lambda *xs: jnp.asarray(np.stack(xs)), *consts) if consts[0] else {}
+
+
 def train(rep: str, learner: Learner, seeds, n_episodes: int = 20_000, chunk: int = 4096,
-          progress: Callable = None, **kw):
-    """Train one agent per seed in lockstep. Returns the final Carry (batched)."""
+          progress: Callable = None, consts: list = None, **kw):
+    """Train one agent per seed in lockstep. Returns the final Carry (batched).
+
+    consts: optional list of per-agent constant dicts (one per seed)."""
+    seeds = list(seeds)
     init_fn, run_fn = make_trainer(rep, learner, n_episodes, chunk=chunk, **kw)
-    carry = init_fn(jnp.stack([jax.random.PRNGKey(int(s)) for s in seeds]))
+    keys = jnp.stack([jax.random.PRNGKey(int(s)) for s in seeds])
+    batched = stack_consts(consts) if consts else {}
+    carry = init_fn(keys, batched)
     while True:
         carry = run_fn(carry)
         done = np.asarray(carry.episode)
