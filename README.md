@@ -73,7 +73,7 @@ The four pre-registered comparisons, one family, Holm-corrected:
 |---|---|---|---|---|
 | P1 | Linear SARSA, Local-relative − Local | +36.3 | [35.6, 37.0] | 0.008 |
 | P2 | Linear SARSA, Extended-relative − Extended | +39.6 | [37.0, 42.2] | 0.008 |
-| P3 | Double DQN − neural SARSA, mean over 6 representations | +2.7 | [1.8, 3.5] | 0.008 |
+| P3 | Double DQN − neural SARSA, mean over 6 representations | +2.7 | [1.7, 3.5] | 0.008 |
 | P4 | Subset tiles − joint tiles, mean over 6 representations | +25.7 | [25.2, 26.2] | 0.008 |
 
 All four are clear. With 10 seeds, 0.008 is the smallest p-value the test can give (every seed's difference has the same sign). Everything else below is exploratory and reported with intervals only.
