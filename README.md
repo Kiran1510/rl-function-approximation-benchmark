@@ -150,7 +150,7 @@ git clone https://github.com/Kiran1510/rl-function-approximation-benchmark.git
 cd rl-function-approximation-benchmark
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python tests/run_tests.py                                                    # 325 tests
+.venv/bin/python tests/run_tests.py                                                    # 325 tests (26 skipped without JAX)
 .venv/bin/python -c "from snake_rl.env.renderer import play_human; play_human()"        # play the game yourself
 .venv/bin/python scripts/record_gameplay.py --watch dqn extended_relative               # watch a trained agent
 ```
