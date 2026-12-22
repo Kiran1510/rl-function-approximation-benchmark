@@ -9,7 +9,7 @@ Usage:
     python scripts/evaluate.py                           # baselines + all saved agents, greedy
     python scripts/evaluate.py --epsilon 0.01            # match the training-time metric
     python scripts/evaluate.py --episodes 200 --baselines-only
-    python scripts/evaluate.py --algo tile --rep local
+    python scripts/evaluate.py --algo tile_subset --rep local
     python scripts/evaluate.py --jobs 1                  # single process (default: all cores)
     python scripts/evaluate.py --save results/evaluation_greedy.json   # per-seed scores for compare.py
 """

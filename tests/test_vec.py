@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import traceback
+import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -66,17 +67,18 @@ def _states(n_episodes=12, grid_size=12, seed=5, policy_seed=0):
 
 
 def _skip():
+    """Skip the calling test when JAX is missing.
+
+    unittest.SkipTest is reported as a skip by pytest and by tests/run_tests.py.
+    """
     if not HAS_JAX:
-        print("    (JAX not installed: skipped)")
-        return True
-    return False
+        raise unittest.SkipTest("JAX not installed")
 
 
 class TestVecFeatures:
 
     def test_features_match_reference_exactly(self):
-        if _skip():
-            return
+        _skip()
         states = _states()
         jitted = {n: jax.jit(FEATURES[n][0]) for n in REP_NAMES}
         for name in REP_NAMES:
@@ -89,8 +91,7 @@ class TestVecFeatures:
                 assert np.allclose(a, b, atol=1e-6), (name, np.nonzero(~np.isclose(a, b))[0])
 
     def test_features_on_full_size_grid(self):
-        if _skip():
-            return
+        _skip()
         for obs, _ in _states(n_episodes=4, grid_size=20, seed=9):
             for name in REP_NAMES:
                 a = REPRESENTATIONS[name]().get_state_features(obs)
@@ -101,8 +102,7 @@ class TestVecFeatures:
 class TestVecEnv:
 
     def test_reset_matches_reference_start(self):
-        if _skip():
-            return
+        _skip()
         s = venv.reset(jax.random.PRNGKey(0), 20)
         ref_env = SnakeEnv(grid_size=20, seed=0)
         obs, _ = ref_env.reset()
@@ -114,8 +114,7 @@ class TestVecEnv:
     def test_step_matches_reference(self):
         """From every reference state, one JAX step gives the same snake, heading,
         reward, termination, truncation and cause as the reference step."""
-        if _skip():
-            return
+        _skip()
         step = jax.jit(venv.step, static_argnames="max_steps")
         env = SnakeEnv(grid_size=12, max_steps_factor=3, seed=5)
         act = _policy(np.random.default_rng(1))
@@ -151,8 +150,7 @@ class TestVecEnv:
         assert checked > 300 and ate > 20 and died > 5, (checked, ate, died)
 
     def test_food_is_uniform_over_empty_cells(self):
-        if _skip():
-            return
+        _skip()
         s = venv.reset(jax.random.PRNGKey(0), 6)
         keys = jax.random.split(jax.random.PRNGKey(1), 6000)
         foods = np.asarray(jax.vmap(lambda k: venv._place_food(k, s.grid))(keys))
@@ -161,8 +159,7 @@ class TestVecEnv:
         assert counts.min() > 0.6 * 6000 / 33 and counts.max() < 1.4 * 6000 / 33
 
     def test_truncation(self):
-        if _skip():
-            return
+        _skip()
         s = venv.reset(jax.random.PRNGKey(0), 20)._replace(steps=jnp.array(9, jnp.int32))
         s = s._replace(food=jnp.array([0, 0], jnp.int32))
         _, r, term, trunc, cause = venv.step(s, 0, jax.random.PRNGKey(1), max_steps=10)
@@ -209,21 +206,18 @@ class TestVecLinearUpdates:
         assert n > 100
 
     def test_sgd_matches_reference(self):
-        if _skip():
-            return
+        _skip()
         for rep in ("compact_relative", "extended"):
             self._compare(rep, "sgd", 0.01)
 
     def test_adam_matches_reference(self):
-        if _skip():
-            return
+        _skip()
         for rep in ("compact", "local_relative"):
             self._compare(rep, "adam", 0.001)
 
     def test_sgd_matches_reference_over_many_updates(self):
         """Plain SGD has no such sign sensitivity: weights stay equal over a whole run."""
-        if _skip():
-            return
+        _skip()
         ref_rep = REPRESENTATIONS["extended"]()
         ref = LinearSarsaAgent(ref_rep, alpha=0.01, seed=0)
         lrn = linear_learner(126, 0.01)
@@ -276,16 +270,14 @@ class TestVecLoopSemantics:
         return c._replace(state=st, action=jnp.array(0, jnp.int32)), step_one
 
     def test_epsilon_schedule_matches_reference(self):
-        if _skip():
-            return
+        _skip()
         cfg = ExperimentConfig(algorithm="x", representation="compact", n_episodes=20_000)
         for ep in (0, 1, 500, 7999, 15999, 16000, 19999):
             assert abs(float(epsilon(ep, 20_000)) - get_epsilon(ep, cfg)) < 1e-6
 
     def test_next_action_uses_pre_update_values(self):
         """Mid-episode, A' is chosen before the update: best action 1, not 2."""
-        if _skip():
-            return
+        _skip()
         c, step = self._setup(food=[0, 0])
         c2, _ = step(c, None)
         assert int(c2.action) == 1 and int(c2.params["action"]) == 0
@@ -293,8 +285,7 @@ class TestVecLoopSemantics:
         assert int(c2.episode) == 0
 
     def test_truncation_bootstraps(self):
-        if _skip():
-            return
+        _skip()
         c, step = self._setup(food=[0, 0], steps=1199)
         c2, _ = step(c, None)
         assert np.isclose(float(c2.params["target"]), -0.1 + 0.95 * 5.0)
@@ -302,8 +293,7 @@ class TestVecLoopSemantics:
         assert int(c2.causes[0]) == venv.CAUSE_MAX_STEPS and int(c2.steps[0]) == 1200
 
     def test_death_does_not_bootstrap(self):
-        if _skip():
-            return
+        _skip()
         # Head at the right edge, facing right: going straight hits the wall
         grid = np.zeros((20, 20), np.int32)
         grid[19, 10], grid[18, 10], grid[17, 10] = 3, 2, 1
@@ -314,8 +304,7 @@ class TestVecLoopSemantics:
 
     def test_next_episode_starts_with_updated_values(self):
         """After an episode ends, the first action uses the updated values (action 2)."""
-        if _skip():
-            return
+        _skip()
         c, step = self._setup(food=[0, 0], steps=1199)
         c2, _ = step(c, None)
         assert int(c2.action) == 2
@@ -324,16 +313,14 @@ class TestVecLoopSemantics:
         assert float(c2.ep_reward) == 0.0
 
     def test_episode_log(self):
-        if _skip():
-            return
+        _skip()
         c, step = self._setup(food=[0, 0], steps=1199, score=7)
         c = c._replace(ep_reward=jnp.array(12.5, jnp.float32))
         c2, _ = step(c, None)
         assert int(c2.scores[0]) == 7 and np.isclose(float(c2.rewards[0]), 12.4)
 
     def test_finished_agent_is_frozen(self):
-        if _skip():
-            return
+        _skip()
         c, step = self._setup(food=[0, 0])
         c = c._replace(episode=jnp.array(5, jnp.int32))
         c2, _ = step(c, None)
@@ -343,8 +330,7 @@ class TestVecLoopSemantics:
 
     def test_finished_agents_frozen_for_every_learner(self):
         """A finished agent's parameters (incl. the DQN buffer) do not change."""
-        if _skip():
-            return
+        _skip()
         for name, lrn in (("linear", L.linear(11, 0.01)[0]), ("nsarsa", L.neural_sarsa(11, 1e-3)),
                           ("dqn", L.double_dqn(11, 1e-3, min_buffer=1)),
                           ("subset", L.tile_subset(11, 0.1, 55)[0])):
@@ -380,8 +366,7 @@ def _jx(obs, rep):
 class TestVecTileCoders:
 
     def test_subset_tiles_and_updates_match_reference(self):
-        if _skip():
-            return
+        _skip()
         for rep in ("compact_relative", "local", "extended_relative"):
             ref = TileCodingSarsaAgent(REPRESENTATIONS[rep](), coder="subset", subsets="structured",
                                        max_size=262_144, alpha=0.1, seed=4)
@@ -399,8 +384,7 @@ class TestVecTileCoders:
                 assert np.allclose(np.asarray(p["w"]), ref.w, atol=1e-5)
 
     def test_numpy_style_duplicate_index_update(self):
-        if _skip():
-            return
+        _skip()
         w = jnp.zeros(4, jnp.float32)
         out = L._tile_update(w, jnp.array([1, 1, 2]), 0.5, 2.0)
         ref = np.zeros(4, np.float32)
@@ -408,8 +392,7 @@ class TestVecTileCoders:
         assert np.allclose(np.asarray(out), ref)          # index 1 incremented once
 
     def test_python_tuple_hash_replicated(self):
-        if _skip():
-            return
+        _skip()
         rng = np.random.default_rng(0)
         items = rng.integers(0, 5, size=(500, 130))
         got = np.asarray(L.py_tuple_hash_mod(jnp.asarray(items), 262_144))
@@ -417,8 +400,7 @@ class TestVecTileCoders:
         assert np.array_equal(got, want)
 
     def test_joint_tiles_and_updates_match_reference(self):
-        if _skip():
-            return
+        _skip()
         for rep, n_tilings in (("compact", 8), ("extended", 4)):
             ref = TileCodingSarsaAgent(REPRESENTATIONS[rep](), coder="joint", n_tilings=n_tilings,
                                        max_size=262_144, alpha=0.05, seed=1)
@@ -446,8 +428,7 @@ class TestVecTileCoders:
         cell being a wall shows up in ~1% of walks), so they differ between seeds
         in the reference itself; the test compares the random walks instead.
         """
-        if _skip():
-            return
+        _skip()
         ref = TileCodingSarsaAgent(REPRESENTATIONS["compact"](), coder="joint", n_tilings=4, seed=0)
         ref.initialize(SnakeEnv(grid_size=20, max_steps_factor=3, seed=1000))
         fmin, fmax = jax.jit(lambda k: L.sample_normalization(k, FEATURES["compact"][0]))(
@@ -524,8 +505,7 @@ def _close(jnet, qnet, atol=1e-5):
 class TestVecNeural:
 
     def test_init_distribution_like_torch(self):
-        if _skip():
-            return
+        _skip()
         net = L.mlp_init(jax.random.PRNGKey(0), (126, 256, 128, 3))
         for (w, b), fan_in in zip(net, (126, 256, 128)):
             bound = 1 / np.sqrt(fan_in)
@@ -533,8 +513,7 @@ class TestVecNeural:
             assert abs(float(w.std()) - bound / np.sqrt(3)) < 0.1 * bound
 
     def test_neural_sarsa_updates_match_reference(self):
-        if _skip():
-            return
+        _skip()
         rep = "local_relative"
         ref = NeuralSarsaAgent(REPRESENTATIONS[rep](), alpha=3e-4, seed=0)
         lrn = L.neural_sarsa(113, 3e-4)
@@ -549,8 +528,7 @@ class TestVecNeural:
         assert n > 50
 
     def test_double_dqn_batch_update_matches_reference(self):
-        if _skip():
-            return
+        _skip()
         rep = "extended"
         trans = _transitions(n_episodes=10)[:200]
         ref = DoubleDQNAgent(REPRESENTATIONS[rep](), alpha=1e-3, seed=0, min_buffer_size=64)
@@ -570,8 +548,7 @@ class TestVecNeural:
         ref.replay_buffer.sample = orig
 
     def test_double_dqn_target_sync_every_100_episodes(self):
-        if _skip():
-            return
+        _skip()
         lrn = L.double_dqn(11, 1e-3)
         p = lrn.init(jax.random.PRNGKey(0), {})
         p = {**p, "net": jax.tree.map(lambda x: x + 1.0, p["net"])}
@@ -593,7 +570,7 @@ def _first(buf, bs):
 def run_all_tests():
     test_classes = [obj for name, obj in globals().items()
                     if isinstance(obj, type) and name.startswith("Test")]
-    total = passed = failed = 0
+    total = passed = failed = skipped = 0
     start = time.time()
     for cls in test_classes:
         print(f"\n--- {cls.__name__} ---")
@@ -603,11 +580,15 @@ def run_all_tests():
                 getattr(cls(), method_name)()
                 passed += 1
                 print(f"  ✓ {method_name}")
+            except unittest.SkipTest as e:
+                skipped += 1
+                print(f"  - {method_name} — skipped: {e}")
             except Exception as e:
                 failed += 1
                 print(f"  ✗ {method_name} — {e!r}")
                 traceback.print_exc()
-    print(f"\nRESULTS: {passed} passed, {failed} failed, {total} total ({time.time() - start:.2f}s)")
+    print(f"\nRESULTS: {passed} passed, {failed} failed, {skipped} skipped, {total} total "
+          f"({time.time() - start:.2f}s)")
     return failed == 0
 
 

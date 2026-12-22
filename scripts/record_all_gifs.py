@@ -118,7 +118,7 @@ def record_one_gif(algo, rep_name, n_episodes=3, max_steps_per_ep=300, fps=10, s
             steps += 1
             if full:
                 render_frame(surface, env, agent_name=label, q_vals=q_vals)
-                frame_data = pygame.image.tostring(surface, "RGB")
+                frame_data = pygame.image.tobytes(surface, "RGB")
                 frames.append(Image.frombytes("RGB", (grid_w, grid_w + panel_h), frame_data))
             else:
                 frames.append(render_small(env))

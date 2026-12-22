@@ -187,6 +187,7 @@ def main():
         from concurrent.futures import ProcessPoolExecutor, as_completed
         os.environ["XLA_FLAGS"] = ("--xla_cpu_multi_thread_eigen=false "
                                    "intra_op_parallelism_threads=1")
+        os.environ["NPROC"] = "1"   # XLA's CPU thread pools; XLA_FLAGS alone no longer limit them
         with ProcessPoolExecutor(args.jobs, mp_context=mp.get_context("spawn")) as pool:
             futures = {pool.submit(_worker, t): t for t in todo}
             for f in as_completed(futures):

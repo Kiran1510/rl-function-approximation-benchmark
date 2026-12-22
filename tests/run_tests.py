@@ -6,7 +6,8 @@ Run with: python tests/run_tests.py
 
 Discovers every tests/test_*.py module and runs each Test* class's
 test_* methods. Supports the two pytest fixtures the suite uses
-(`env` and `small_env`).
+(`env` and `small_env`). A test that raises unittest.SkipTest (the JAX
+tests in test_vec.py, when JAX is not installed) counts as skipped.
 
 With pytest installed you can instead run:
     pytest tests/ -v
@@ -19,6 +20,7 @@ import os
 import sys
 import time
 import traceback
+import unittest
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -41,7 +43,7 @@ def _module_names() -> list[str]:
 
 def run_all_tests() -> bool:
     """Discover and run all test classes and methods in all test modules."""
-    total = passed = failed = 0
+    total = passed = failed = skipped = 0
     errors = []
 
     print("=" * 70)
@@ -77,6 +79,9 @@ def run_all_tests() -> bool:
                     method(**kwargs)
                     passed += 1
                     print(f"  ✓ {method_name}")
+                except unittest.SkipTest as e:
+                    skipped += 1
+                    print(f"  - {method_name} — skipped: {e}")
                 except AssertionError as e:
                     failed += 1
                     errors.append((cls.__name__, method_name, e, traceback.format_exc()))
@@ -89,7 +94,8 @@ def run_all_tests() -> bool:
     elapsed = time.time() - start_time
 
     print("\n" + "=" * 70)
-    print(f"RESULTS: {passed} passed, {failed} failed, {total} total ({elapsed:.2f}s)")
+    print(f"RESULTS: {passed} passed, {failed} failed, {skipped} skipped, {total} total "
+          f"({elapsed:.2f}s)")
     print("=" * 70)
 
     if errors:

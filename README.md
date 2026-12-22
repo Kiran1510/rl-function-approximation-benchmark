@@ -25,7 +25,7 @@ The two agents see the same information. The only difference is that on the righ
 
 - The heading frame decides whether a linear model works at all. It adds 36 points on the Local features and 40 on Extended (greedy score, both clear in the pre-registered tests). The neural networks barely notice the frame, since they can learn the needed interaction themselves.
 - Once the features are in the heading frame, the choice of approximator matters much less. On Extended-relative, linear SARSA (44.1), subset tile coding (47.8), online neural SARSA (47.1) and Double DQN (49.8) are all within 6 points of each other.
-- Tile coding works on high-dimensional inputs when the tilings are built over small subsets of features. A single joint tiling over all features collapses there (1.5 to 5), the subset version reaches 34 to 48. The difference is 25.7 points averaged over all six representations.
+- Tile coding works on high-dimensional inputs when the tilings are built over small subsets of features. Joint tiling over all features collapses there (1.5 to 5), the subset version reaches 34 to 48. The difference is 25.7 points averaged over all six representations.
 - Experience replay and a target network help less than I expected. Double DQN beats online neural SARSA (same network, no replay, no target network) by 2.7 points on average, mostly on the small Compact features. On the larger representations they are within about 1 point, except Extended-relative, where the DQN is 2.7 points ahead.
 - No agent comes close to a simple planning player (62.9), which only searches for a shortest safe path to the food. The best agent beats the greedy heuristic (26.8) by 23 points.
 
@@ -39,7 +39,7 @@ The six learners are built so that neighbouring ones differ in one thing at a ti
 |---|---|---|
 | Linear SARSA | One weight per feature per action, semi-gradient SARSA, plain SGD | |
 | Linear SARSA (Adam) | Same model, Adam on a Huber loss | optimizer and loss |
-| Tile coding (joint) | One hashed tiling over all features jointly | the features (tile coding) |
+| Tile coding (joint) | Hashed tilings over all features jointly (8 on Compact, 4 on Local and Extended) | the features (tile coding) |
 | Tile coding (subsets) | Many small tilings over pairs and triples of features | tiling structure |
 | Neural SARSA | MLP (256, 128), online SARSA, Adam, Huber, no replay | the model (a network) |
 | Double DQN | Same MLP, replay buffer, target network, Double-Q target | replay, target net, off-policy target |
@@ -73,10 +73,10 @@ The four pre-registered comparisons, one family, Holm-corrected:
 |---|---|---|---|---|
 | P1 | Linear SARSA, Local-relative − Local | +36.3 | [35.6, 37.0] | 0.008 |
 | P2 | Linear SARSA, Extended-relative − Extended | +39.6 | [37.0, 42.2] | 0.008 |
-| P3 | Double DQN − neural SARSA, mean over 6 representations | +2.7 | [1.8, 3.5] | 0.008 |
+| P3 | Double DQN − neural SARSA, mean over 6 representations | +2.7 | [1.7, 3.5] | 0.008 |
 | P4 | Subset tiles − joint tiles, mean over 6 representations | +25.7 | [25.2, 26.2] | 0.008 |
 
-All four are clear. With 10 seeds, 0.008 is the smallest p-value the test can give (every seed's difference has the same sign). Everything else below is exploratory and reported with intervals only.
+All four are clear. With 10 seeds, 0.008 is the smallest p-value the test can give after Holm's adjustment over the four comparisons (2/1024 ≈ 0.002 before it, reached when every seed's difference has the same sign). Everything else below is exploratory and reported with intervals only.
 
 ![Learning curves](figures/comparison_by_representation.png)
 
@@ -120,7 +120,7 @@ Adam with a Huber loss did not help the linear model. It is level or worse than 
 
 ### 4. Cost
 
-Per seed, with ten runs at a time on an M1 Max laptop: linear SARSA trains in 1.5 to 7 minutes, the subset tile coder in 5 to 17, neural SARSA in 23 to 52 and Double DQN in 46 to 85. On Extended-relative, linear SARSA reaches 89% of the best DQN's score at under a tenth of the training time.
+Per seed, with ten runs at a time on an M1 Max laptop: linear SARSA trains in 1.5 to 6.6 minutes, the subset tile coder in 4.5 to 17, neural SARSA in 23 to 52 and Double DQN in 46 to 85. On Extended-relative, linear SARSA reaches 89% of the best DQN's score at under a tenth of the training time.
 
 ## All 36 agents
 
@@ -145,12 +145,14 @@ Seed 0 of each configuration, playing greedily. Each clip shows 3 games, cut off
 
 ## Running it
 
+The pinned packages need Python 3.10 to 3.13 (3.12 or 3.13 for the JAX version; CI uses 3.13). NumPy 2.1.3, pygame 2.6.1 and Matplotlib 3.10.0 have no wheels for Python 3.14, so a plain `python3` that is 3.14 tries to build them from source.
+
 ```bash
 git clone https://github.com/Kiran1510/rl-function-approximation-benchmark.git
 cd rl-function-approximation-benchmark
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python tests/run_tests.py                                                    # 325 tests
+.venv/bin/python tests/run_tests.py                                                    # 325 tests (26 skipped without JAX)
 .venv/bin/python -c "from snake_rl.env.renderer import play_human; play_human()"        # play the game yourself
 .venv/bin/python scripts/record_gameplay.py --watch dqn extended_relative               # watch a trained agent
 ```
@@ -175,7 +177,15 @@ After the final runs:
 .venv/bin/python scripts/record_all_gifs.py                                                   # recordings/
 ```
 
-There is also a vectorized JAX version of the environment and all six learners (`snake_rl/vec/`), which trains all seeds of a configuration in lockstep and writes weights the scripts above can read. It is tested to make the same updates as the reference code, step for step, but it wasn't used for the results here: on this laptop's CPU it was only about 2× faster, and the big speedups would need a GPU. See `requirements-vec.txt`, `scripts/run_vec.py` and `tests/test_vec.py`.
+There is also a vectorized JAX version of the environment and all six learners (`snake_rl/vec/`), which trains all seeds of a configuration in lockstep and writes weights the scripts above can read. It is tested to make the same updates as the reference code, step for step, but it wasn't used for the results here, because on this laptop's CPU it is only about 2× faster overall. On the same M1 Max, with one CPU thread each and 10 seeds in lockstep against one reference seed, on Extended-relative it takes 1.2× as many environment steps per second as the reference for Double DQN, 1.8× for subset tile coding, 4.2× to 4.6× for the linear learners and neural SARSA, and 32× for the slow joint tile coder (on Compact: 1.5× for Double DQN, 1.1× for linear SARSA). Double DQN takes about half of the reference training time, so weighting each speedup by the reference training time gives roughly 2× for the whole study. These are short runs of untrained agents, one process at a time, so a full run with ten processes and long snakes can differ. To measure it on your machine (under a minute per configuration):
+
+```bash
+.venv/bin/pip install -r requirements-vec.txt
+.venv/bin/python scripts/bench_vec.py                                  # Double DQN, Extended-relative
+.venv/bin/python scripts/bench_vec.py --algo linear --rep compact
+```
+
+Bigger speedups would likely need a GPU. See also `scripts/run_vec.py` and `tests/test_vec.py`.
 
 The paper ([PDF](paper/main.pdf), [source](paper/main.tex)) uses the AAAI format and reads its figures from `figures/`. To rebuild it, install [Tectonic](https://tectonic-typesetting.github.io) (`brew install tectonic`) and run `cd paper && tectonic main.tex`.
 
@@ -189,7 +199,7 @@ snake_rl/
   agents/            Linear SARSA, tile coding SARSA, neural SARSA, Double DQN, baselines, training loop
   vec/               JAX version of the environment, features and learners
   utils/             Logging, saving/loading, plotting
-scripts/             Sweep, train, evaluate, compare, plot, record GIFs, progress viewer
+scripts/             Sweep, train, evaluate, compare, plot, record GIFs, progress viewer, JAX benchmark
 tests/               325 tests (pytest, or python tests/run_tests.py without it)
 paper/               Paper (PDF + LaTeX source) and the original proposal
 results/             Training logs, selected step sizes, greedy evaluation, comparisons
