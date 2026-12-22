@@ -25,7 +25,7 @@ The two agents see the same information. The only difference is that on the righ
 
 - The heading frame decides whether a linear model works at all. It adds 36 points on the Local features and 40 on Extended (greedy score, both clear in the pre-registered tests). The neural networks barely notice the frame, since they can learn the needed interaction themselves.
 - Once the features are in the heading frame, the choice of approximator matters much less. On Extended-relative, linear SARSA (44.1), subset tile coding (47.8), online neural SARSA (47.1) and Double DQN (49.8) are all within 6 points of each other.
-- Tile coding works on high-dimensional inputs when the tilings are built over small subsets of features. A single joint tiling over all features collapses there (1.5 to 5), the subset version reaches 34 to 48. The difference is 25.7 points averaged over all six representations.
+- Tile coding works on high-dimensional inputs when the tilings are built over small subsets of features. Joint tiling over all features collapses there (1.5 to 5), the subset version reaches 34 to 48. The difference is 25.7 points averaged over all six representations.
 - Experience replay and a target network help less than I expected. Double DQN beats online neural SARSA (same network, no replay, no target network) by 2.7 points on average, mostly on the small Compact features. On the larger representations they are within about 1 point, except Extended-relative, where the DQN is 2.7 points ahead.
 - No agent comes close to a simple planning player (62.9), which only searches for a shortest safe path to the food. The best agent beats the greedy heuristic (26.8) by 23 points.
 
@@ -39,7 +39,7 @@ The six learners are built so that neighbouring ones differ in one thing at a ti
 |---|---|---|
 | Linear SARSA | One weight per feature per action, semi-gradient SARSA, plain SGD | |
 | Linear SARSA (Adam) | Same model, Adam on a Huber loss | optimizer and loss |
-| Tile coding (joint) | One hashed tiling over all features jointly | the features (tile coding) |
+| Tile coding (joint) | Hashed tilings over all features jointly (8 on Compact, 4 on Local and Extended) | the features (tile coding) |
 | Tile coding (subsets) | Many small tilings over pairs and triples of features | tiling structure |
 | Neural SARSA | MLP (256, 128), online SARSA, Adam, Huber, no replay | the model (a network) |
 | Double DQN | Same MLP, replay buffer, target network, Double-Q target | replay, target net, off-policy target |
