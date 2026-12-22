@@ -175,7 +175,15 @@ After the final runs:
 .venv/bin/python scripts/record_all_gifs.py                                                   # recordings/
 ```
 
-There is also a vectorized JAX version of the environment and all six learners (`snake_rl/vec/`), which trains all seeds of a configuration in lockstep and writes weights the scripts above can read. It is tested to make the same updates as the reference code, step for step, but it wasn't used for the results here: on this laptop's CPU it was only about 2× faster, and the big speedups would need a GPU. See `requirements-vec.txt`, `scripts/run_vec.py` and `tests/test_vec.py`.
+There is also a vectorized JAX version of the environment and all six learners (`snake_rl/vec/`), which trains all seeds of a configuration in lockstep and writes weights the scripts above can read. It is tested to make the same updates as the reference code, step for step, but it wasn't used for the results here, because on this laptop's CPU it is only about 2× faster overall. On the same M1 Max, with one CPU thread each and 10 seeds in lockstep against one reference seed, on Extended-relative it takes 1.2× as many environment steps per second as the reference for Double DQN, 1.8× for subset tile coding, 4.2× to 4.6× for the linear learners and neural SARSA, and 32× for the slow joint tile coder (on Compact: 1.5× for Double DQN, 1.1× for linear SARSA). Double DQN takes about half of the reference training time, so weighting each speedup by the reference training time gives roughly 2× for the whole study. These are short runs of untrained agents, one process at a time, so a full run with ten processes and long snakes can differ. To measure it on your machine (under a minute per configuration):
+
+```bash
+.venv/bin/pip install -r requirements-vec.txt
+.venv/bin/python scripts/bench_vec.py                                  # Double DQN, Extended-relative
+.venv/bin/python scripts/bench_vec.py --algo linear --rep compact
+```
+
+Bigger speedups would likely need a GPU. See also `scripts/run_vec.py` and `tests/test_vec.py`.
 
 The paper ([PDF](paper/main.pdf), [source](paper/main.tex)) uses the AAAI format and reads its figures from `figures/`. To rebuild it, install [Tectonic](https://tectonic-typesetting.github.io) (`brew install tectonic`) and run `cd paper && tectonic main.tex`.
 
@@ -189,7 +197,7 @@ snake_rl/
   agents/            Linear SARSA, tile coding SARSA, neural SARSA, Double DQN, baselines, training loop
   vec/               JAX version of the environment, features and learners
   utils/             Logging, saving/loading, plotting
-scripts/             Sweep, train, evaluate, compare, plot, record GIFs, progress viewer
+scripts/             Sweep, train, evaluate, compare, plot, record GIFs, progress viewer, JAX benchmark
 tests/               325 tests (pytest, or python tests/run_tests.py without it)
 paper/               Paper (PDF + LaTeX source) and the original proposal
 results/             Training logs, selected step sizes, greedy evaluation, comparisons
