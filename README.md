@@ -76,7 +76,7 @@ The four pre-registered comparisons, one family, Holm-corrected:
 | P3 | Double DQN − neural SARSA, mean over 6 representations | +2.7 | [1.7, 3.5] | 0.008 |
 | P4 | Subset tiles − joint tiles, mean over 6 representations | +25.7 | [25.2, 26.2] | 0.008 |
 
-All four are clear. With 10 seeds, 0.008 is the smallest p-value the test can give (every seed's difference has the same sign). Everything else below is exploratory and reported with intervals only.
+All four are clear. With 10 seeds, 0.008 is the smallest p-value the test can give after Holm's adjustment over the four comparisons (2/1024 ≈ 0.002 before it, reached when every seed's difference has the same sign). Everything else below is exploratory and reported with intervals only.
 
 ![Learning curves](figures/comparison_by_representation.png)
 
