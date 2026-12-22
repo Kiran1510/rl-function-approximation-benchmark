@@ -120,7 +120,7 @@ Adam with a Huber loss did not help the linear model. It is level or worse than 
 
 ### 4. Cost
 
-Per seed, with ten runs at a time on an M1 Max laptop: linear SARSA trains in 1.5 to 7 minutes, the subset tile coder in 5 to 17, neural SARSA in 23 to 52 and Double DQN in 46 to 85. On Extended-relative, linear SARSA reaches 89% of the best DQN's score at under a tenth of the training time.
+Per seed, with ten runs at a time on an M1 Max laptop: linear SARSA trains in 1.5 to 6.6 minutes, the subset tile coder in 4.5 to 17, neural SARSA in 23 to 52 and Double DQN in 46 to 85. On Extended-relative, linear SARSA reaches 89% of the best DQN's score at under a tenth of the training time.
 
 ## All 36 agents
 
