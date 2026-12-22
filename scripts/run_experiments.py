@@ -9,8 +9,9 @@ Shared setup:
 
 Learners (--algo): linear (linear SARSA, plain SGD), linear_adam (linear SARSA
 with Adam and a Huber loss, like the neural agents), tile_joint (tile coding,
-one joint tiling over all dimensions), tile_subset (tile coding over structured
-subsets of dimensions), nsarsa (online neural SARSA), dqn (Double DQN).
+tilings over all dimensions jointly: 8 on compact, 4 on local and extended),
+tile_subset (tile coding over structured subsets of dimensions), nsarsa
+(online neural SARSA), dqn (Double DQN).
 Representations (--rep): compact, local and extended, each in the absolute
 frame and in the heading frame (*_relative).
 
@@ -143,8 +144,8 @@ ALGO_CONFIGS = {
         "algo_params": {"optimizer": "adam"},
     },
     "tile_joint": {
-        # The original tile coder, kept as its own condition: one joint tiling
-        # over all dimensions with uniform offsets and sampled normalization.
+        # The original tile coder, kept as its own condition: tilings over all
+        # dimensions jointly, with uniform offsets and sampled normalization.
         "alpha": 0.05,
         "algo_params": {
             "coder": "joint",
